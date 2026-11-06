@@ -13,7 +13,10 @@ final class BotAgent {
     final String role;
     final List<Integer> knowledge;
     final ArrayList<String> personalHistory = new ArrayList<>();
-    final Map<Integer,Integer> suspicion=new HashMap<>();
+    final AgentBeliefState beliefs;
+    final Map<Integer,Integer> suspicion;
+    private volatile String authoritativeEvidence="";
+    private volatile PublicEvidenceLedger publicLedger;
     final ArrayList<String> evidenceNotes=new ArrayList<>();
     record VoteObservation(Map<Integer,Boolean> votes,List<Integer> team,int attempt){}
     final ArrayList<VoteObservation> voteEvidence=new ArrayList<>();
@@ -30,8 +33,10 @@ final class BotAgent {
     BotAgent(int seat, String role, List<Integer> knowledge, long seed) {
         this.seat=seat; this.profile=RoommateProfiles.get(seat); this.role=role; this.knowledge=List.copyOf(knowledge); this.random=new Random(seed);
         this.modelGateway=new ModelGateway(seat);
-        for(int i=1;i<=6;i++)suspicion.put(i,0);
+        this.beliefs=new AgentBeliefState(seat,role,knowledge,profile.evidenceRigor());
+        this.suspicion=beliefs.mutableScores();
     }
+    void setPublicEvidence(PublicEvidenceLedger ledger){publicLedger=ledger;authoritativeEvidence=ledger==null?"":ledger.render();}
     boolean evil() {return role.equals("ASSASSIN") || role.equals("MORGANA");}
     boolean knowsEvil(int sid){return "MERLIN".equals(role)&&knowledge.contains(sid);}
     String persona(){
@@ -53,23 +58,13 @@ final class BotAgent {
     }
     void observeQuest(List<Integer> team,int fails){
         // Public evidence only. This does not reveal which person submitted a fail card.
-        int shift=fails>0?2:-1;
-        for(int id:team)suspicion.compute(id,(k,v)->Math.max(-6,Math.min(12,(v==null?0:v)+shift)));
+        beliefs.quest(questEvidence.size()+1,team,fails);
         questEvidence.add(new QuestObservation(List.copyOf(team),fails));
         evidenceNotes.add("任务队伍"+Game.teamText(team)+(fails==0?"成功":"出现"+fails+"张失败卡")+"；不能据此断定具体由谁提交失败卡");
     }
     void observeVote(Map<Integer,Boolean> publicVotes,List<Integer> team,boolean approved,int attempt){
         voteEvidence.add(new VoteObservation(Map.copyOf(publicVotes),List.copyOf(team),attempt));
-        // A vote is weak evidence. Crucially, don't recursively increase a voter's
-        // suspicion just because THAT VOTER was already suspicious (R6 bug).
-        long highRisk=team.stream().filter(id->suspicion.getOrDefault(id,0)>=5).count();
-        if(highRisk>=2){
-            for(var entry:publicVotes.entrySet()){
-                int id=entry.getKey();
-                if(id!=seat && Boolean.TRUE.equals(entry.getValue()))
-                    suspicion.put(id,Math.min(9,suspicion.getOrDefault(id,0)+1));
-            }
-        }
+        beliefs.publicVotes(questEvidence.size()+1,attempt,publicVotes,team,approved);
         ArrayList<String> yes=new ArrayList<>(),no=new ArrayList<>();
         for(var entry:publicVotes.entrySet())(entry.getValue()?yes:no).add(Game.name(entry.getKey()));
         evidenceNotes.add("第"+attempt+"次提名："+Game.teamText(team)+"；赞成："+String.join("、",yes)+"；反对："+String.join("、",no)+"；"+(approved?"通过":"否决"));
@@ -116,6 +111,7 @@ final class BotAgent {
         }
         if (!trusted.isEmpty()) sb.append("- 公开记录偏可信席位：").append(String.join("、", trusted)).append("。\n");
         if (!suspect.isEmpty()) sb.append("- 公开记录高嫌疑席位：").append(String.join("、", suspect)).append("。\n");
+        sb.append(beliefs.digest());
         return sb.toString();
     }
 
@@ -217,7 +213,7 @@ final class BotAgent {
             String context="任务轮次"+quest+"，第"+attempt+"次提名，队长#"+leader+"，当前提议队伍"+Game.teamText(proposed)+"。\n"+
                 beliefDigest(proposed,leader,quest,attempt)+
                 recentDiscussionDigest(publicHistory)+
-                PublicMemory.render(publicHistory)+"\n你此前的公开立场（切勿原样复读）：\n"+own+
+                authoritativeEvidence+"\n"+PublicMemory.render(publicHistory)+"\n你此前的公开立场（切勿原样复读）：\n"+own+
                 "\n你认为需要验证的公开证据：\n"+String.join("\n",evidenceNotes)+
                 "\n" + roleContext;
             double temp=Math.min(0.85,0.58+profile.volatility()*0.22+profile.initiative()*0.06);
@@ -225,6 +221,7 @@ final class BotAgent {
             String value=modelGateway.completeValid(system,context,temp,380,candidate->{
                 String cleaned=SpeechGuard.sanitize(seat,candidate);
                 if(!SpeechGuard.isCompleteAndValid(cleaned))return false;
+                if(!evil() && publicLedger!=null && !SpeechFactVerifier.contradictions(cleaned,publicLedger).isEmpty())return false;
                 if(official && SpeechGuard.isRepetitive(cleaned,personalHistory,publicHistory))return false;
                 return true;
             },"刚才的发言不完整或与之前重复。请直接点名回应上一位发言者，明确评价当前提名名单，输出一段完整自然的中文（25～110字），不要输出JSON。");
@@ -244,7 +241,7 @@ final class BotAgent {
         AuditLog.beginAction();
         if(!modelGateway.enabled())return Map.of();
         try{
-            String history=PublicMemory.render(publicLog);
+            String history=authoritativeEvidence+"\n"+PublicMemory.render(publicLog);
             String system=systemInfo()+" 现在你要作出自己的一项行动。必须只输出一个合法 JSON 对象，禁止代码块、解释或系统信息。行动必须与你的阵营目标和本轮公开表态保持逻辑一致。";
             List<String> recentOwn = personalHistory.size() > 6
                 ? personalHistory.subList(personalHistory.size() - 6, personalHistory.size())
@@ -311,6 +308,22 @@ final class BotAgent {
         if (validated != null) return validated;
         if(modelGateway.enabled())auditFallback("propose","invalid_or_absent_team");
         return heuristicPropose(size,pool);
+    }
+
+    /** Exactly one post-discussion leader review, before the secret ballot. */
+    List<Integer> reviewProposal(int size,int quest,int attempt,List<Integer> original,List<String> discussion){
+        String prompt="【队长最终复核】第"+quest+"轮第"+attempt+"次提名；你的初始名单="+original+
+            "。现在已经听取全体讨论。可保留原名单，或仅在有实际新证据时调整，不要为了演示强行改选。"+
+            "只能从1至6选择恰好 "+size+" 位互不重复的队员。请仅输出 {\"team\":[...],\"reason\":\"一句公开理由\"}。";
+        Map<?,?> answer=decision(prompt,discussion,
+            m->validateProposedTeam(m,size,List.of(1,2,3,4,5,6))!=null,
+            "必须只输出合法JSON，包含字段 team，恰好 "+size+" 位整数编号。");
+        List<Integer> checked=validateProposedTeam(answer,size,List.of(1,2,3,4,5,6));
+        if(checked==null){
+            if(modelGateway.enabled())auditFallback("review_proposal","missing_or_illegal_review");
+            return List.copyOf(original);
+        }
+        return checked;
     }
 
     boolean heuristicVote(List<Integer> team,int quest,int attempt){return heuristicVote(team,quest,attempt,-1);}

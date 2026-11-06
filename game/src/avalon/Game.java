@@ -10,8 +10,8 @@ public final class Game {
     static final List<String> ROLE_POOL=List.of("MERLIN", "PERCIVAL", "SERVANT_1", "SERVANT_2", "MORGANA", "ASSASSIN");
     static final int[] TEAM_SIZES={2,3,4,3,4};
     static final String[] NAMES={"", "张仁祥", "赵康", "赵晨兴", "秦鉴", "乔孟龙", "朱泰宇"};
-    // Bounded executor: avoid ForkJoin common-pool starvation with slow external models.
-    private static final ExecutorService AI_POOL=Executors.newFixedThreadPool(5,r->{
+    // Expanded bounded executor: 12 daemon threads prevent pool starvation during parallel votes/quests and retries.
+    private static final ExecutorService AI_POOL=Executors.newFixedThreadPool(12,r->{
         Thread t=new Thread(r,"avalon-ai-request");t.setDaemon(true);return t;
     });
     private final SecureRandom random=new SecureRandom();
@@ -24,6 +24,9 @@ public final class Game {
     private final Map<Integer,String> roleBySeat=new HashMap<>();
     private final Map<Integer,BotAgent> bots=new HashMap<>();
     private final ArrayList<String> timeline=new ArrayList<>();
+    private final PublicEvidenceLedger ledger=new PublicEvidenceLedger();
+    private int proposalRevisions=0;
+    private boolean proposalFinalized=false;
     private final ArrayList<Map<String,Object>> messages=new ArrayList<>();
     private final ArrayList<Map<String,Object>> questResults=new ArrayList<>();
     private String phase="LOBBY";
@@ -42,6 +45,12 @@ public final class Game {
     private int lastSpeaker=0;
     private final ArrayList<Map<String,Object>> voteHistory=new ArrayList<>();
     private final Map<Integer,Integer> replyCounts=new HashMap<>();
+    private final Map<Integer,Integer> publicVoteStances=new HashMap<>();
+    private final ArrayList<Map<String,Object>> consistencyWarnings=new ArrayList<>();
+
+    static long futureTimeoutMillis(){
+        return ModelGateway.decisionBudgetMillis();
+    }
 
     static String name(int seat){return NAMES[seat];}
     static String roleName(String role){return switch(role){
@@ -97,19 +106,26 @@ public final class Game {
     private void notice(String s){
         timeline.add(s);
     }
+    private void syncEvidence(){for(BotAgent bot:bots.values())bot.setPublicEvidence(ledger);}
     private void say(int sid,String s){
         if(s==null || s.isBlank())return;
-        String text=s.strip();
+        String text=SpeechGuard.sanitize(sid,s);
+        if(text.isBlank())text=s.strip();
         if(text.length()>160) text=text.substring(0,160);
         messages.add(Map.of("seat",sid,"name",name(sid),"text",text,"id",++messageCount));
+        ledger.claim(round,attempt,sid,text);
+        publicVoteStances.put(sid,SpeechFactVerifier.statedVote(text));
+        List<String> contradictions=SpeechFactVerifier.contradictions(text,ledger);
+        if(!contradictions.isEmpty())AuditLog.record(Map.of("kind","public_fact_conflict","seat",sid,"round",round,"attempt",attempt,"details",contradictions));
         lastSpeaker=sid;
         notice("#"+sid+" "+name(sid)+"："+text);
+        syncEvidence();
     }
     private Map<String,Object> ok(){Map<String,Object> snapshot=state();publishedState=snapshot;return Map.of("ok",true,"state",snapshot);}
     private Map<String,Object> err(String message){Map<String,Object> snapshot=state();publishedState=snapshot;return Map.of("ok",false,"error",message,"state",snapshot);}
     private void reset() {
         sessionId++;
-        roleBySeat.clear();bots.clear();timeline.clear();messages.clear();questResults.clear();voteHistory.clear();replyCounts.clear();speakingQueue.clear();speakingIndex=0;lastSpeaker=0;
+        roleBySeat.clear();bots.clear();ledger.clear();proposalRevisions=0;proposalFinalized=false;publicVoteStances.clear();consistencyWarnings.clear();timeline.clear();messages.clear();questResults.clear();voteHistory.clear();replyCounts.clear();speakingQueue.clear();speakingIndex=0;lastSpeaker=0;
         shuffledCards=List.of();lastVotes=new LinkedHashMap<>();team=new ArrayList<>();
         leader=1+random.nextInt(6);round=1;attempt=1;success=failures=0;
         winner=ending="";approved=false;lastMissionFails=0;messageCount=0;
@@ -117,14 +133,17 @@ public final class Game {
     }
     private void enterDiscussion(){
         phase="DISCUSSION";
-        team=new ArrayList<>();
-        speakingQueue.clear(); replyCounts.clear(); speakingIndex=0;
+        team=new ArrayList<>();proposalFinalized=false;
+        speakingQueue.clear(); replyCounts.clear(); publicVoteStances.clear(); speakingIndex=0;
         notice("第"+round+"轮 · 第"+attempt+"次提名。队长是"+seatText(leader)+"，须组建"+TEAM_SIZES[round-1]+"人队伍。");
         // An AI leader first reveals an INITIAL proposal so discussion has a real team to debate.
         // The leader can still reply on the last speaking turn; the proposal is not a secret.
         if(leader!=HUMAN){
+            syncEvidence();
             team=bots.get(leader).propose(TEAM_SIZES[round-1],round,List.of(1,2,3,4,5,6),new ArrayList<>(timeline));
             notice("队长"+seatText(leader)+"提出初步队伍："+teamText(team)+"。请围绕名单讨论。");
+            ledger.proposal(round,attempt,leader,team,false);
+            syncEvidence();
         }
         // Stable clockwise turn order starts with the bot after the leader; humans may interject at any time.
         for(int step=1;step<=6;step++){
@@ -140,31 +159,48 @@ public final class Game {
         if(speakingIndex>=speakingQueue.size())return;
         int id=speakingQueue.get(speakingIndex++);
         // This snapshot is taken AFTER the preceding speaker's utterance was recorded.
-        say(id,bots.get(id).speak(round,leader,team,new ArrayList<>(timeline)));
+        say(id,bots.get(id).speak(round,attempt,leader,team,new ArrayList<>(timeline)));
         if(speakingIndex>=speakingQueue.size())finishDiscussion();
     }
     private void finish(String faction,String why){
         winner=faction;ending=why;phase="FINISHED";
         notice("终局："+(winner.equals("GOOD")?"正义":"邪恶")+"获胜。"+why);
+        ledger.outcome(winner,why);
     }
     private void revealQuest(boolean humanFail) {
         int failCount=0;
         List<String> publicHistory=new ArrayList<>(timeline);
+        // Start the shared monotonic deadline BEFORE scheduling, including executor queue time.
+        long deadlineNanos=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(futureTimeoutMillis());
         Map<Integer,CompletableFuture<Boolean>> decisions=new LinkedHashMap<>();
+        Map<Integer,String> actionIds=new LinkedHashMap<>();
         for(int sid:team){
             if(sid==HUMAN){
                 if(humanFail && evil(roleBySeat.get(HUMAN)))failCount++;
             }else{
                 BotAgent bot=bots.get(sid);
-                decisions.put(sid,CompletableFuture.supplyAsync(()->bot.sabotage(round,List.copyOf(team),publicHistory),AI_POOL));
+                String actionId=AuditLog.newActionId();actionIds.put(sid,actionId);
+                decisions.put(sid,CompletableFuture.supplyAsync(()->
+                    AuditLog.withinAction(actionId,()->ModelGateway.withinDeadline(deadlineNanos,()->
+                        bot.sabotage(round,List.copyOf(team),publicHistory))),AI_POOL));
             }
         }
         for(var decision:decisions.entrySet()){
             BotAgent bot=bots.get(decision.getKey());
             boolean fail;
-            try {fail=decision.getValue().get(9,TimeUnit.SECONDS);}
-            catch(InterruptedException e){Thread.currentThread().interrupt();fail=bot.heuristicSabotage(round,List.copyOf(team));}
-            catch(ExecutionException|TimeoutException e){decision.getValue().cancel(true);fail=bot.heuristicSabotage(round,List.copyOf(team));}
+            long waitMs=Math.max(1L,ModelGateway.remainingMillis(deadlineNanos));
+            try {fail=decision.getValue().get(waitMs,TimeUnit.MILLISECONDS);}
+            catch(InterruptedException e){
+                Thread.currentThread().interrupt();
+                decision.getValue().cancel(true);
+                AuditLog.record(Map.of("kind","agent_fallback","action_id",actionIds.get(decision.getKey()),"seat",decision.getKey(),"model",bot.modelGateway.model,"action","quest","reason","interrupted"));
+                fail=bot.heuristicSabotage(round,List.copyOf(team));
+            }
+            catch(ExecutionException|TimeoutException e){
+                decision.getValue().cancel(true);
+                AuditLog.record(Map.of("kind","agent_fallback","action_id",actionIds.get(decision.getKey()),"seat",decision.getKey(),"model",bot.modelGateway.model,"action","quest","reason",e instanceof TimeoutException?"future_timeout":"future_failure"));
+                fail=bot.heuristicSabotage(round,List.copyOf(team));
+            }
             if(fail)failCount++;
         }
         lastMissionFails=failCount;
@@ -173,8 +209,10 @@ public final class Game {
         result.put("round",round);result.put("leader",leader);result.put("team",new ArrayList<>(team));
         result.put("fails",failCount);result.put("success",failCount==0);
         questResults.add(result);
+        ledger.quest(round,List.copyOf(team),failCount);
         for(BotAgent bot:bots.values()) bot.observeQuest(List.copyOf(team),failCount);
         notice("第"+round+"轮任务："+(failCount==0?"黄金圣杯 · 成功":"黑色圣杯 · 失败（"+failCount+"张失败卡）")+"。");
+        syncEvidence();
         phase="QUEST_REVEAL";
     }
     private void openMission(){
@@ -236,6 +274,7 @@ public final class Game {
                     remain.remove(slot);Collections.shuffle(remain,random);
                     for(int sid=2;sid<=6;sid++)roleBySeat.put(sid,remain.get(sid-2));
                     for(int sid=2;sid<=6;sid++)bots.put(sid,new BotAgent(sid,roleBySeat.get(sid),knowledge(sid),random.nextLong()));
+                    syncEvidence();
                     phase="INTEL";notice("身份牌已发放。请查看你的私密情报。");
                     yield ok();
                 }
@@ -272,7 +311,7 @@ public final class Game {
                     if(replyCounts.getOrDefault(target,0)>=3)yield err("该 AI 本轮已经回应三次，请给其他人发言机会");
                     replyCounts.merge(target,1,Integer::sum);
                     notice("请 #"+target+" "+name(target)+" 回应最新观点。");
-                    say(target,bots.get(target).speak(round,leader,team,new ArrayList<>(timeline)));
+                    say(target,bots.get(target).speak(round,attempt,leader,team,new ArrayList<>(timeline)));
                     yield ok();
                 }
                 case "SKIP_DISCUSSION" -> {
@@ -291,12 +330,38 @@ public final class Game {
                 }
                 case "PROPOSE" -> {
                     if(!phase.equals("DISCUSSION")||leader!=HUMAN)yield err("仅当前真人队长可提名队伍");
-                    team=parseTeam(p.get("team"));
-                    notice("队长"+seatText(HUMAN)+"提名："+teamText(team)+"。");
+                    List<Integer> nextTeam=parseTeam(p.get("team"));
+                    boolean revised=!team.isEmpty()&&!team.equals(nextTeam);
+                    team=nextTeam;
+                    ledger.proposal(round,attempt,HUMAN,team,revised);
+                    if(revised)proposalRevisions++;
+                    notice("队长"+seatText(HUMAN)+(revised?"修改提名：":"初步提名：")+teamText(team)+"。");
+                    syncEvidence();
                     yield ok();
                 }
                 case "OPEN_VOTE" -> {
                     if(!phase.equals("DISCUSSION")||team.size()!=TEAM_SIZES[round-1])yield err("请先完成组队提名");
+                    if(speakingIndex<speakingQueue.size())yield err("请先完成讨论或跳过剩余发言");
+                    if(leader!=HUMAN){
+                        syncEvidence();
+                        List<Integer> original=List.copyOf(team);
+                        List<Integer> candidate=bots.get(leader).reviewProposal(TEAM_SIZES[round-1],round,attempt,original,new ArrayList<>(timeline));
+                        if(!candidate.equals(original)){
+                            team=new ArrayList<>(candidate);
+                            proposalRevisions++;
+                            ledger.proposal(round,attempt,leader,team,true);
+                            notice("队长"+seatText(leader)+"听取讨论后修订队伍："+teamText(team)+"。");
+                            AuditLog.record(Map.of("kind","team_review","round",round,"attempt",attempt,"leader",leader,"changed",true,"from",original,"to",List.copyOf(team)));
+                        }else{
+                            ledger.confirmed(round,attempt,leader,team);
+                            notice("队长"+seatText(leader)+"听取讨论后决定维持提名。");
+                            AuditLog.record(Map.of("kind","team_review","round",round,"attempt",attempt,"leader",leader,"changed",false,"from",original,"to",List.copyOf(team)));
+                        }
+                    }else{
+                        ledger.confirmed(round,attempt,leader,team);
+                    }
+                    proposalFinalized=true;
+                    syncEvidence();
                     finishDiscussion();
                     phase="VOTE";notice("所有人秘密投票，请选择赞成或反对。");
                     yield ok();
@@ -307,17 +372,32 @@ public final class Game {
                     if(!val.equals("true")&&!val.equals("false"))yield err("票型无效");
                     lastVotes=new LinkedHashMap<>();lastVotes.put(HUMAN,Boolean.parseBoolean(val));
                     List<String> history=new ArrayList<>(timeline);
+                    long deadlineNanos=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(futureTimeoutMillis());
                     Map<Integer,CompletableFuture<Boolean>> results=new LinkedHashMap<>();
+                    Map<Integer,String> actionIds=new LinkedHashMap<>();
                     for(int i=2;i<=6;i++){
                         BotAgent bot=bots.get(i);
-                        results.put(i,CompletableFuture.supplyAsync(()->bot.vote(team,round,attempt,leader,history),AI_POOL));
+                        String actionId=AuditLog.newActionId();actionIds.put(i,actionId);
+                        results.put(i,CompletableFuture.supplyAsync(()->
+                            AuditLog.withinAction(actionId,()->ModelGateway.withinDeadline(deadlineNanos,()->
+                                bot.vote(team,round,attempt,leader,history))),AI_POOL));
                     }
                     for(int i=2;i<=6;i++){
                         BotAgent bot=bots.get(i);
                         boolean approve;
-                        try {approve=results.get(i).get(9,TimeUnit.SECONDS);}
-                        catch(InterruptedException e){Thread.currentThread().interrupt();approve=bot.heuristicVote(team,round,attempt,leader);}
-                        catch(ExecutionException|TimeoutException e){results.get(i).cancel(true);approve=bot.heuristicVote(team,round,attempt,leader);}
+                        long waitMs=Math.max(1L,ModelGateway.remainingMillis(deadlineNanos));
+                        try {approve=results.get(i).get(waitMs,TimeUnit.MILLISECONDS);}
+                        catch(InterruptedException e){
+                            Thread.currentThread().interrupt();
+                            results.get(i).cancel(true);
+                            AuditLog.record(Map.of("kind","agent_fallback","action_id",actionIds.get(i),"seat",i,"model",bot.modelGateway.model,"action","vote","reason","interrupted"));
+                            approve=bot.heuristicVote(team,round,attempt,leader);
+                        }
+                        catch(ExecutionException|TimeoutException e){
+                            results.get(i).cancel(true);
+                            AuditLog.record(Map.of("kind","agent_fallback","action_id",actionIds.get(i),"seat",i,"model",bot.modelGateway.model,"action","vote","reason",e instanceof TimeoutException?"future_timeout":"future_failure"));
+                            approve=bot.heuristicVote(team,round,attempt,leader);
+                        }
                         lastVotes.put(i,approve);
                     }
                     long count=lastVotes.values().stream().filter(Boolean::booleanValue).count();
@@ -327,9 +407,19 @@ public final class Game {
                     ballot.put("leader",leader);ballot.put("team",new ArrayList<>(team));
                     ballot.put("votes",new LinkedHashMap<>(lastVotes));ballot.put("approved",approved);
                     voteHistory.add(ballot);
+                    for(var ballotEntry:lastVotes.entrySet()){
+                        int stated=publicVoteStances.getOrDefault(ballotEntry.getKey(),0);
+                        if(stated!=0 && (stated>0)!=ballotEntry.getValue()){
+                            Map<String,Object> warning=Map.of("round",round,"attempt",attempt,"seat",ballotEntry.getKey(),"stated_vote",stated>0,"actual_vote",ballotEntry.getValue());
+                            consistencyWarnings.add(warning);
+                            AuditLog.record(Map.of("kind","action_consistency_warning","round",round,"attempt",attempt,"seat",ballotEntry.getKey()));
+                        }
+                    }
+                    ledger.ballot(round,attempt,leader,List.copyOf(team),lastVotes,approved);
                     notice("投票揭晓：赞成 "+count+"，反对 "+(6-count)+"。"+(approved?"队伍通过。":"队伍被否决。"));
                     for(int id=1;id<=6;id++) notice("公开票型 #"+id+" "+name(id)+" "+(lastVotes.get(id)?"赞成":"反对")+"；队伍 "+teamText(team)+"；第"+round+"轮第"+attempt+"次提名。");
                     for(BotAgent bot:bots.values())bot.observeVote(new LinkedHashMap<>(lastVotes),List.copyOf(team),approved,attempt);
+                    syncEvidence();
                     yield ok();
                 }
                 case "MISSION" -> {
@@ -368,6 +458,11 @@ public final class Game {
         s.put("questFails",phase.equals("QUEST_REVEAL")?lastMissionFails:null);
         s.put("quests",new ArrayList<>(questResults));s.put("timeline",new ArrayList<>(timeline));
         s.put("voteHistory",new ArrayList<>(voteHistory));
+        s.put("publicEvidence",ledger.snapshot());
+        s.put("publicFacts",ledger.render());
+        s.put("proposalRevisions",proposalRevisions);
+        s.put("proposalFinalized",proposalFinalized);
+        s.put("actionConsistencyWarnings",new ArrayList<>(consistencyWarnings));
         s.put("speakingRemaining",phase.equals("DISCUSSION")?speakingQueue.size()-speakingIndex:0);
         s.put("nextSpeaker",phase.equals("DISCUSSION")&&speakingIndex<speakingQueue.size()?speakingQueue.get(speakingIndex):0);
         s.put("lastSpeaker",lastSpeaker);
