@@ -159,6 +159,9 @@ final class ModelGateway {
         String errorCode="";
         String errorType="";
         String exceptionType="";
+        String finishReason="";
+        long rawContentChars=0;
+        long reasoningChars=0;
         Map<String,Object> usage=new LinkedHashMap<>();
         long latencyMs;
         boolean sent=false;
@@ -170,6 +173,8 @@ final class ModelGateway {
             m.put("route",route.name());m.put("http_status",status);m.put("outcome",outcome);
             m.put("latency_ms",latencyMs);m.put("request_sent",sent);
             m.put("usage_reported",usageKnown);m.put("usage",new LinkedHashMap<>(usage));
+            m.put("content_chars",rawContentChars);m.put("reasoning_chars",reasoningChars);
+            if(!finishReason.isBlank())m.put("finish_reason",finishReason);
             if(usageKnown){m.put("input_tokens",inTokens);m.put("output_tokens",outTokens);}
             if(!errorCode.isBlank())m.put("error_code",errorCode);
             if(!errorType.isBlank())m.put("error_type",errorType);
@@ -233,6 +238,8 @@ final class ModelGateway {
             if(timeLeft<1000){a.outcome="deadline_exhausted";return a;}
             if(costStopReached()){a.outcome="cost_budget_stop_or_usage_unknown";return a;}
             int effectiveMaxTokens=go?Math.max(maxTokens,route==ApiFamily.OPENAI_RESPONSES?512:384):maxTokens;
+            if(go && model.toLowerCase(Locale.ROOT).contains("deepseek"))
+                effectiveMaxTokens=Math.max(effectiveMaxTokens,boundedInt(System.getenv().getOrDefault("AVALON_DEEPSEEK_MIN_OUTPUT_TOKENS","640"),640,384,1024));
             final String payload;
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
                 payload=Json.stringify(Map.of("model",model,"system",system,
@@ -281,6 +288,7 @@ final class ModelGateway {
             StringBuilder text=new StringBuilder();
             StringBuilder reasoningFallback=new StringBuilder();
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
+                a.finishReason=shortSafe(data.get("stop_reason"));
                 Object contents=data.get("content");
                 if(contents instanceof String s)text.append(s);
                 if(contents instanceof List<?> list)for(Object item:list){
@@ -290,6 +298,7 @@ final class ModelGateway {
                     }else if(item instanceof String s)text.append(s);
                 }
             }else if(route==ApiFamily.OPENAI_RESPONSES){
+                a.finishReason=shortSafe(data.get("status"));
                 if(data.get("output_text") instanceof String s)text.append(s);
                 if(text.isEmpty() && data.get("output") instanceof List<?> outs)for(Object item:outs){
                     if(item instanceof Map<?,?> block){
@@ -303,6 +312,7 @@ final class ModelGateway {
             }else{
                 Object choices=data.get("choices");
                 if(choices instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map<?,?> choice){
+                    a.finishReason=shortSafe(choice.get("finish_reason"));
                     if(choice.get("message") instanceof Map<?,?> message){
                         Object content=message.get("content");
                         if(content instanceof String s)text.append(s);
@@ -316,6 +326,7 @@ final class ModelGateway {
                     }
                 }
             }
+            a.rawContentChars=text.length();a.reasoningChars=reasoningFallback.length();
             a.text=cleanModelText(text.toString(),reasoningFallback.toString(),expectActionJson);
             a.outcome=a.text.isBlank()?"empty_or_unrecognized_output":"success";
         }catch(java.net.http.HttpTimeoutException e){a.outcome="timeout";a.exceptionType=e.getClass().getSimpleName();}
