@@ -77,7 +77,7 @@ final class SeatOneModel {
             : ownStatements;
         return "本局公开状态：第"+state.get("round")+"轮，第"+state.get("attempt")+"次提名，"+
           "队长 #"+state.get("leader")+"，需"+state.get("teamSize")+"人，已提名席位："+state.get("team")+"。\n"+
-          beliefDigest(state)+"\n"+
+          beliefDigest(state)+"\n【Java权威公开事实】\n"+state.getOrDefault("publicFacts","")+"\n"+
           (latestOther.isEmpty()?"":"最近一位其他玩家发言："+latestOther+"\n")+
           "本局公开事件按先后顺序：\n"+PublicMemory.render(history)+
           "\n你此前公开说过（不要机械重复）：\n"+String.join("\n",recentOwn)+
