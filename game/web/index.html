@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#130f0c">
+  <title>阿瓦隆 · 烛火议会</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/heritage.css">
+  <link rel="stylesheet" href="/art-direction.css">
+  <link rel="stylesheet" href="/user-art.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <main class="scene-column">
+      <header class="topbar">
+        
+        <div class="status"><span class="status-dot"></span><span id="phase-name">准备入席</span><span class="separator">·</span><span id="round-name">静候开局</span></div>
+        <div class="top-actions"><button class="ghost small" id="rules-open" type="button" title="皇家典籍 · 规则" aria-label="皇家典籍：规则"><img src="/assets/user-art/royal-cover.png" alt=""></button></div>
+      </header>
+      <div class="stage-wrap">
+        <div class="stage" id="stage" role="img" aria-label="昏暗的亚瑟王圆桌议事大厅，五位成员围坐，玩家戴手套的双手平放在桌面">
+          <div class="stage-shade"></div>
+          <!-- Pure CSS subtle local candlelight. Static hall geometry is never redrawn. -->
+          <div class="candle-glow candle-glow-chandelier" aria-hidden="true"></div>
+          <div class="candle-glow candle-glow-fireplace" aria-hidden="true"></div>
+          <div class="candle-glow candle-glow-sconces" aria-hidden="true"></div>
+          <section class="table-quest-track" id="quest-track" aria-label="五次任务进度"></section>
+          <div id="turn-announcer" class="sr-only" role="status" aria-live="polite"></div>
+          <button type="button" id="self-seat-pick" hidden aria-label="将自己加入或移出队伍">＋ 我 · 张仁祥</button>
+          <div id="self-vote-badge" hidden aria-live="polite"><img alt=""><span>我的选择</span></div>
+          <button class="seat-marker" style="--x:10.5%;--y:68%" data-seat="5" aria-label="5号，左侧近处"><span class="seat-number">5</span><span class="seat-name">乔孟龙</span><span class="seat-bubble" aria-hidden="true"><i></i><i></i><i></i></span><img class="seat-expedition" src="/assets/avalon-tokens/token-expedition-shield.webp" alt="出征队员"></button>
+          <button class="seat-marker" style="--x:34%;--y:63.9%" data-seat="2" aria-label="2号，对面左侧"><span class="seat-number">2</span><span class="seat-name">赵康</span><span class="seat-bubble" aria-hidden="true"><i></i><i></i><i></i></span><img class="seat-expedition" src="/assets/avalon-tokens/token-expedition-shield.webp" alt="出征队员"></button>
+          <button class="seat-marker" style="--x:50%;--y:63.2%" data-seat="3" aria-label="3号，对面中间"><span class="seat-number">3</span><span class="seat-name">赵晨兴</span><span class="seat-bubble" aria-hidden="true"><i></i><i></i><i></i></span><img class="seat-expedition" src="/assets/avalon-tokens/token-expedition-shield.webp" alt="出征队员"></button>
+          <button class="seat-marker" style="--x:68%;--y:63.5%" data-seat="4" aria-label="4号，对面右侧"><span class="seat-number">4</span><span class="seat-name">秦鉴</span><span class="seat-bubble" aria-hidden="true"><i></i><i></i><i></i></span><img class="seat-expedition" src="/assets/avalon-tokens/token-expedition-shield.webp" alt="出征队员"></button>
+          <button class="seat-marker" style="--x:90.3%;--y:68%" data-seat="6" aria-label="6号，右侧近处"><span class="seat-number">6</span><span class="seat-name">朱泰宇</span><span class="seat-bubble" aria-hidden="true"><i></i><i></i><i></i></span><img class="seat-expedition" src="/assets/avalon-tokens/token-expedition-shield.webp" alt="出征队员"></button>
+          
+        </div>
+      </div>
+      <footer class="scene-footer"><span id="phase-hint">每一张身份牌，都是一场信任的考验。</span></footer>
+    </main>
+    <aside class="sidebar" aria-label="游戏操作面板">
+      <section class="sidebar-head">
+        <div class="eyebrow">KING ARTHUR · ROUND TABLE</div>
+        <h1 id="panel-title">议会尚未开始</h1>
+        <p class="muted" id="panel-subtitle">六位成员即将揭开各自命运。你只需选一张牌。</p>
+      </section>
+
+
+      <section class="identity-mini" id="identity-mini" hidden>
+        <img id="mini-role-card" src="/assets/user-art/identity-back-tree.png" alt="当前身份牌"><button type="button" id="privacy-eye" title="遮蔽或显示身份牌" aria-label="切换身份牌防窥"><img id="privacy-eye-icon" src="/assets/icons/eye-off.svg" alt=""></button>
+        <div><div class="eyebrow">张仁祥 · YOUR IDENTITY</div><strong id="mini-role-name">尚未抽牌</strong><small id="mini-faction">仅你可见</small></div>
+      </section>
+      <section class="action-panel" id="action-panel" aria-live="polite"></section>
+      <section class="dialogue-panel">
+        <div class="section-head"><span><img src="/assets/icons/scroll.svg" alt="" style="width:14px;height:14px;vertical-align:middle;margin-right:5px">圆桌记录</span><button class="ghost small" id="show-log" type="button">阅读</button></div>
+        <div id="log-filters" class="log-filters" hidden></div><div id="dialogue-list" class="dialogue-list"><p class="empty">烛火摇曳，所有人都在等待第一句话。</p></div>
+      </section>
+
+    </aside>
+  </div>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button class="close" id="modal-close" type="button" aria-label="关闭">×</button>
+      <p class="eyebrow" id="modal-eyebrow">THE ROUND TABLE</p>
+      <h2 id="modal-title">欢迎来到圆桌</h2>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

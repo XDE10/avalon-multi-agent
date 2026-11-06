@@ -1,0 +1,92 @@
+/* R10: display the actual user-supplied imagery in the playable web app. */
+:root { --uploaded-gold: #d3a66b; }
+
+/* Identity deck: the specific ornate golden tree back from the provided image. */
+body:not([data-classic-cards]) .draw-card img { aspect-ratio:112/161!important;object-fit:contain!important; }
+.identity-mini #mini-role-card[src*="user-art"] {aspect-ratio:112/161!important;object-fit:contain!important;max-height:156px!important;}
+.modal .draw-card img[src*="identity-back-tree"] {aspect-ratio:112/161!important;max-height:none!important;}
+
+/* Exact two golden/silver grail cards extracted from the provided screenshot;
+   keep their native 71:122 tall proportions instead of forcing 8:11. */
+.action-panel .physical-card img[src*="user-art/grail-"] {
+  aspect-ratio:71/122!important;width:auto!important;height:clamp(155px,18.5vh,225px)!important;
+  max-width:100%!important;max-height:none!important;object-fit:contain!important;
+  image-rendering:auto;filter:drop-shadow(0 7px 12px #000d)!important;
+}
+.action-panel .quest-select .physical-card {
+  width:clamp(110px,8.5vw,160px)!important;
+  max-width:160px!important;flex:0 1 clamp(110px,8.5vw,160px)!important;
+  padding:3px!important;background:transparent!important;border:0!important;
+}
+.action-panel .quest-select .physical-card.picked {box-shadow:none!important;transform:translateY(-9px)!important;filter:drop-shadow(0 0 8px rgba(237,189,112,.68));}
+.action-panel .quest-select .physical-card.sealed {opacity:.72!important;}
+.quest-big img[src*="user-art/grail-"] {width:auto!important;height:125px!important;object-fit:contain!important;}
+
+/* Original full board contained 5 independent tactile moon tokens.
+   They now appear in public vote reveal and log history, not tiny CSS circles. */
+.seat-vote-token[src*="user-art"] {width:clamp(20px,2vw,29px)!important;height:auto!important;aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 2px 5px #000d)!important;}
+#self-vote-badge img[src*="user-art"],.ballot-history-voter img[src*="user-art"] {aspect-ratio:1;width:27px;height:27px;object-fit:contain;}
+
+/* Reuse the real circular + control cropped from the concept snippet,
+   not the mismatching concept human portraits. Live seat identities stay real. */
+#self-seat-pick:not([hidden])::before {
+  content:'';display:inline-block;width:29px;height:29px;
+  background:url('/assets/user-art/team-plus.png') center/contain no-repeat;
+  vertical-align:middle;margin-right:7px;
+}
+
+/* The uploaded emerald hardcover is visually distinct from the black-gold
+   identity card; it is an illustrated book, not a tiny rectangular button. */
+#rules-open {width:89px!important;height:76px!important;}
+#rules-open img[src*="user-art/royal-cover"]{
+  max-width:none!important;width:89px!important;height:76px!important;
+  object-fit:contain;filter:drop-shadow(0 6px 10px #000b)!important;
+}
+#rules-open::after {content:''!important;}
+#rules-open:hover img {transform:translateY(-2px) scale(1.04)!important;}
+
+/* Open book: exact photographed concept-board spreads, navigable with two
+   discreet arrows. Accurate rule text exists separately as selectable DOM. */
+#overlay:has(.royal-art-book){background:rgba(2,2,2,.78);backdrop-filter:blur(9px);}
+.modal:has(.royal-art-book){
+  width:min(1020px,calc(100vw - 30px));max-height:92vh;overflow:auto;
+  padding:18px 24px 15px;border:0;box-shadow:none;background:transparent;
+}
+.modal:has(.royal-art-book)>.eyebrow,.modal:has(.royal-art-book)>h2 {display:none;}
+.modal:has(.royal-art-book) .close {right:28px;top:23px;z-index:5;color:#f3d6a0;
+  width:40px;height:40px;border:1px solid #a57c4d8a;border-radius:50%;background:#1a130fdb;}
+.royal-art-book {max-width:950px;margin:auto;text-align:center;}
+.royal-art-gallery {position:relative;display:grid;place-items:center;padding:8px 35px 38px;}
+.royal-art-page {display:block;width:min(100%,870px);height:auto;max-height:min(58vh,520px);
+  object-fit:contain;filter:drop-shadow(0 24px 25px #000b);}
+.royal-page-appear {animation:royal-page-change .26s cubic-bezier(.22,1,.36,1) both;}
+@keyframes royal-page-change{from{opacity:.55;transform:perspective(600px) rotateY(6deg) scale(.98)}to{opacity:1;transform:none}}
+.royal-art-nav {position:absolute;top:40%;z-index:4;font:400 39px/1 Georgia,serif;color:#e9c99c;
+  cursor:pointer;border:none;background:transparent;padding:11px 8px;filter:drop-shadow(0 3px 7px #000);}
+.royal-art-nav:disabled {opacity:.18;cursor:default;}
+.royal-art-nav.royal-prev{left:0}.royal-art-nav.royal-next{right:0}
+.royal-art-nav:not(:disabled):hover {color:white;transform:scale(1.08);}
+.royal-art-position {position:absolute;bottom:9px;left:0;right:0;font-size:13px;letter-spacing:.13em;color:#e8cba2;}
+.royal-art-transcript {border-top:1px solid #cba57252;margin-top:6px;padding:8px 0;color:#ead8be;}
+.royal-art-transcript summary {font-size:15px;color:#eccb92;cursor:pointer;list-style:none;padding:8px 0;}
+.royal-art-transcript summary::-webkit-details-marker{display:none;}
+.royal-art-transcript summary:before {content:'▸';padding-right:8px;}
+.royal-art-transcript[open] summary:before {content:'▾';}
+.royal-art-rule-columns {display:grid;grid-template-columns:1fr 1fr;text-align:left;gap:12px 18px;}
+.royal-art-rule {border-bottom:1px solid #ad875236;padding:0 5px 7px;}
+.royal-art-rule h4{color:#e2bd86;font-size:15px;margin:5px 0;}
+.royal-art-rule p {color:#d4c3ab;font-size:14px;line-height:1.7;margin:0;}
+.royal-art-note {color:#bca485!important;font-size:11px!important;margin:6px 0!important;}
+.royal-art-foot .book-restart{color:#bd9c71;opacity:.64;border:0;background:none;font-size:12px;padding:7px 12px;}
+@media(max-width:760px){
+ #rules-open{width:52px!important;height:52px!important;}
+ #rules-open img[src*="user-art/royal-cover"]{width:52px!important;height:52px!important;}
+ .modal:has(.royal-art-book){width:calc(100vw - 12px);padding:12px 9px;}
+ .royal-art-gallery{padding:12px 22px 32px;}
+ .royal-art-page{max-height:48vh;}
+ .royal-art-nav{font-size:32px;padding:4px;}
+ .royal-art-rule-columns{display:block;}
+ .action-panel .physical-card img[src*="user-art/grail-"]{height:clamp(130px,21vh,175px)!important;}
+ .action-panel .quest-select .physical-card{max-width:130px!important;flex-basis:37%!important;}
+}
+@media(prefers-reduced-motion:reduce){.royal-page-appear{animation:none;}}

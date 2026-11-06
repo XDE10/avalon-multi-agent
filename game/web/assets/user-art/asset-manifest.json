@@ -1,0 +1,25 @@
+{
+  "original_files": {
+    "identity_back": "09ebdca1-87c4-426c-bc34-72aae1e5308d.png",
+    "grail_pair": "a4e4c017-e96b-4045-86de-a8a7b136accc.png",
+    "moon_votes": "5a37188f-b9f4-48a1-a722-f8464acf23d8.png",
+    "team_sample": "8890e938-52e9-4fe0-af42-4215bf6e0eac.png",
+    "royal_atlas": "b7ff5952-5f76-48f9-9586-85a6376ce036.png"
+  },
+  "derived": {
+    "identityBack": "identity-back-tree.png",
+    "questSuccess": "grail-success.png",
+    "questFail": "grail-fail.png",
+    "publicYes": "moon-approve.png",
+    "publicNo": "moon-reject.png",
+    "teamPlus": "team-plus.png",
+    "royalCover": "royal-cover.png",
+    "royalPages": [
+      "royal-open-intro.png",
+      "royal-open-rules.png",
+      "royal-open-roles.png",
+      "royal-open-quests.png"
+    ]
+  },
+  "license_note": "Assets supplied in the conversation; this import is crop/mask only. Source board includes generated decorative text; live DOM rules remain authoritative."
+}

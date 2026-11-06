@@ -1,0 +1,93 @@
+package avalon;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+/**
+ * Official-provider six-seat probe. Recoverable model-specific HTTP 400/404/empty
+ * responses can switch to an inexpensive supported alternative. No game starts
+ * unless all SIX seats have returned usable text. Seats #2 and #6 may share DeepSeek
+ * while retaining separate sessions, contexts and roles.
+ * Selected assignments are exported for the subsequent separate JVM.
+ */
+public final class GoPreflight {
+    static List<String> backup(int seat) {
+        return switch(seat) {
+            case 1 -> List.of("gpt-5.4-nano","beam-free");
+            case 2 -> List.of();
+            case 3 -> List.of();
+            case 4 -> List.of("mimo-v2.6-flash","beam-free");
+            case 5 -> List.of("beam-free");
+            case 6 -> List.of("beam-free");
+            default -> List.of();
+        };
+    }
+    static boolean recoverable(String code) {
+        return code.equals("http_400") || code.equals("http_404") || code.equals("empty_or_unrecognized_output") ||
+               code.equals("invalid_json_response") || code.equals("unrecognized_response") ||
+               code.equals("parse_or_protocol_error");
+    }
+    public static void main(String[] args) {
+        if(!"opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER",""))) {
+            System.err.println("FAIL: set AVALON_PROVIDER=opencode_go");System.exit(2);
+        }
+        if(System.getenv().getOrDefault("OPENCODE_GO_API_KEY", "").isBlank()) {
+            System.err.println("FAIL: OPENCODE_GO_API_KEY is not configured in this process");System.exit(2);
+        }
+        boolean ok=true;
+        int first=("script".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_SEAT1_MODE","model"))?2:1);
+        HashSet<String> used=new HashSet<>();
+        LinkedHashMap<Integer,String> chosen=new LinkedHashMap<>();
+        for(int seat=first;seat<=6;seat++) {
+            // Explicit caller overrides remain authoritative; never silently replace them.
+            String override=System.getenv("AVALON_SEAT_"+seat+"_MODEL");
+            List<String> candidates=new ArrayList<>();
+            candidates.add(override!=null&&!override.isBlank()?override:ModelGateway.defaultModel(seat));
+            if(override==null || override.isBlank()) candidates.addAll(backup(seat));
+            boolean seatOk=false;
+            for(String candidate:candidates) {
+                // Explicit exception requested by user: seats #2 and #6 may both
+                // use DeepSeek V4.1 Flash. No other duplicated model is allowed.
+                boolean sharedDeepSeek = seat==6 && candidate.equals("deepseek-v4.1-flash") &&
+                    candidate.equals(chosen.get(2));
+                if(used.contains(candidate) && !sharedDeepSeek) {
+                    System.err.printf("SKIP seat %d alternative %s: already used by another seat%n",seat,candidate);
+                    continue;
+                }
+                ModelGateway gateway=new ModelGateway(seat,candidate);
+                if(!gateway.officialEndpoint() && !"1".equals(System.getenv("AVALON_ALLOW_TEST_ENDPOINT"))) {
+                    System.err.printf("FAIL seat %d: nonofficial endpoint; refusing live validation%n",seat);
+                    System.exit(4);
+                }
+                String reply=gateway.complete("You are testing API connectivity. Reply briefly.","请只回复 OK。",0.0,512);
+                if(reply!=null && !reply.isBlank()) {
+                    used.add(candidate);chosen.put(seat,candidate);seatOk=true;
+                    System.out.printf("OK seat %d model %s (response received)%n",seat,candidate);
+                    break;
+                }
+                System.err.printf("FAIL seat %d model %s outcome=%s (see private audit JSONL)%n",seat,candidate,gateway.lastOutcome);
+                if(!recoverable(gateway.lastOutcome)) break;
+                System.err.printf("SWITCH seat %d: trying an alternate supported model%n",seat);
+            }
+            if(!seatOk) ok=false;
+        }
+        if(!ok) System.exit(3);
+        String dest=System.getenv("AVALON_EFFECTIVE_MODELS_FILE");
+        if(dest!=null && !dest.isBlank()) {
+            try {
+                Path path=Path.of(dest).toAbsolutePath();
+                if(path.getParent()!=null)Files.createDirectories(path.getParent());
+                StringBuilder result=new StringBuilder();
+                for(var row:chosen.entrySet()) {
+                    if(!row.getValue().matches("[a-z0-9][a-z0-9.-]{1,70}"))
+                        throw new IllegalArgumentException("unsafe model ID");
+                    result.append("AVALON_SEAT_").append(row.getKey()).append("_MODEL=").append(row.getValue()).append('\n');
+                }
+                Files.writeString(path,result.toString(),StandardCharsets.UTF_8);
+            }catch(Exception e) {
+                System.err.println("FAIL: cannot persist model choices: "+e.getClass().getSimpleName());System.exit(5);
+            }
+        }
+        System.out.println("PREFLIGHT_PASS: all six seats have real text replies; seats 2/6 may share DeepSeek; assignments persisted");
+    }
+}

@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avalon · The Round Table — v1.9.0</title>
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/layout.generated.css" />
+</head>
+<body>
+  <!-- ==================== 系统 A：皇家典籍史诗序幕 (Royal Codex Prologue · 顶栏 + 中央3D典籍 + 底栏三段式布局锁定) ==================== -->
+  <section class="prologue-overlay is-hidden" id="prologueOverlay" role="dialog" aria-modal="true" aria-label="阿瓦隆 · 皇家典籍史诗序幕">
+    <!-- 顶部叙事控制栏（左：当前幕次；右：旁白/配乐/音量与跳过序幕） -->
+    <header class="prologue-topbar" id="prologueTopbar">
+      <div class="prologue-topbar-left">
+        <span class="prologue-chapter-kicker" id="prologueChapterKicker">CAMELOT · 第一幕</span>
+        <span class="prologue-chapter-eng" id="prologueChapterEng">CHRONICLE I — AVALON · THE ROUND TABLE</span>
+      </div>
+
+      <div class="prologue-topbar-right">
+        <button type="button" class="prologue-audio-chip" id="btnPrologueVoiceToggle" aria-pressed="true" title="开启或关闭中文史诗旁白">
+          旁白：开启
+        </button>
+        <button type="button" class="prologue-audio-chip" id="btnPrologueBgmToggle" aria-pressed="true" title="开启或关闭古堡氛围配乐">
+          配乐：开启
+        </button>
+        <label class="prologue-vol-wrap" title="调节序幕整体音量">
+          <span class="prologue-vol-label">音量</span>
+          <input type="range" class="prologue-vol-slider" id="inputPrologueVolume" min="0" max="100" step="5" value="75" aria-label="序幕整体音量" />
+        </label>
+        <button type="button" class="prologue-skip-btn" id="btnPrologueSkip" title="合卷跳过序幕并飞入右上角规则典籍">
+          跳过序幕
+        </button>
+      </div>
+    </header>
+
+    <!-- 16:9 宏伟卡美洛古堡与古老桌面 3D 典籍舞台 -->
+    <div class="prologue-stage-canvas" id="prologueStageCanvas" data-chapter="1" data-book-phase="establishing">
+      <!-- 电影式古堡石柱、高耸拱顶与古老木桌纵深环境层 -->
+      <div class="prologue-castle-environment" id="prologueSceneViewport" aria-hidden="true">
+        <div class="castle-env-bg"></div>
+        <div class="castle-env-lighting"></div>
+        <div class="castle-env-pillars"></div>
+        <div class="castle-env-table-surface"></div>
+        <div class="castle-env-vignette"></div>
+      </div>
+
+      <!-- 位于画面中心的同一部绿色皇家典籍视觉对象（开场建立 -> 封面开启 -> 11幕真实3D翻页 -> 封面合拢 -> 沿弧线缩小飞入右上角） -->
+      <div class="royal-codex-stage-wrap" id="royalCodexStageWrap">
+        <div class="royal-codex-tome-rig" id="prologueCentralCodex" data-codex-state="closed-establishing">
+          <!-- 书本与古老桌面的真实接触阴影 -->
+          <div class="codex-table-contact-shadow" aria-hidden="true"></div>
+
+          <!-- 展开后的双页羊皮纸书体结构 -->
+          <div class="codex-open-spread" id="codexOpenSpread">
+            <!-- 左侧外壳与多层纸页厚度边缘 -->
+            <div class="codex-back-board-left" aria-hidden="true">
+              <span class="codex-brass-corner is-tl"></span>
+              <span class="codex-brass-corner is-bl"></span>
+            </div>
+            <div class="codex-page-stack-left" aria-hidden="true"></div>
+
+            <!-- 右侧外壳与多层纸页厚度边缘 -->
+            <div class="codex-back-board-right" aria-hidden="true">
+              <span class="codex-brass-corner is-tr"></span>
+              <span class="codex-brass-corner is-br"></span>
+            </div>
+            <div class="codex-page-stack-right" aria-hidden="true"></div>
+
+            <!-- 左页：章节铭文、古典插画与核心叙事 -->
+            <div class="codex-parchment-page is-left-page" id="codexLeftPage">
+              <div class="codex-page-inner" id="codexLeftPageInner"></div>
+              <button type="button"
+                      class="codex-page-turn-zone is-prev-zone"
+                      id="btnProloguePagePrevZone"
+                      aria-label="上一页"
+                      title="翻回上一页 (←)">
+                <span class="page-corner-curl is-left-curl" aria-hidden="true"></span>
+              </button>
+            </div>
+
+            <!-- 中央书脊深槽与装订阴影 -->
+            <div class="codex-center-spine-gutter" aria-hidden="true"></div>
+
+            <!-- 右页：章节交互图谱、器物与命运抉择 -->
+            <div class="codex-parchment-page is-right-page" id="codexRightPage">
+              <div class="codex-page-inner" id="codexRightPageInner"></div>
+              <button type="button"
+                      class="codex-page-turn-zone is-next-zone"
+                      id="btnProloguePageNextZone"
+                      aria-label="下一页"
+                      title="翻至下一页 (→)">
+                <span class="page-corner-curl is-right-curl" aria-hidden="true"></span>
+              </button>
+            </div>
+
+            <!-- CSS 3D 真实正反面翻转书页层（带纸页厚度、弯曲阴影与回弹惯性） -->
+            <div class="codex-turning-leaf" id="codexTurningLeaf" aria-hidden="true">
+              <div class="turning-leaf-face is-front" id="codexTurningLeafFront"></div>
+              <div class="turning-leaf-edge" aria-hidden="true"></div>
+              <div class="turning-leaf-face is-back" id="codexTurningLeafBack"></div>
+            </div>
+          </div>
+
+          <!-- 3D 绿色皮革精装封面（绕书脊旋转开启与合拢；保留原绿色封皮、做旧纹章、金属包角、书脊凸棱与封面厚度） -->
+          <div class="codex-front-cover-3d" id="codexFrontCover3D">
+            <div class="codex-cover-outer-face">
+              <img src="assets/prologue/images/prologue-codex-cover.webp"
+                   alt="卡美洛绿色皇家典籍封面"
+                   class="codex-cover-leather-img" />
+              <div class="codex-cover-grain-overlay" aria-hidden="true"></div>
+              <div class="codex-cover-spine-ridge" aria-hidden="true"></div>
+              <span class="codex-brass-corner is-tl" aria-hidden="true"></span>
+              <span class="codex-brass-corner is-tr" aria-hidden="true"></span>
+              <span class="codex-brass-corner is-bl" aria-hidden="true"></span>
+              <span class="codex-brass-corner is-br" aria-hidden="true"></span>
+            </div>
+            <div class="codex-cover-thickness-edge" aria-hidden="true"></div>
+            <div class="codex-cover-inner-endpaper" aria-hidden="true">
+              <div class="endpaper-royal-seal">EX LIBRIS · CAMELOT</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 第五幕：书页内点击身份卡放大检视浮层（初始为空，无静态角色泄露） -->
+      <div class="prologue-role-modal is-hidden" id="prologueRoleModal" role="dialog" aria-modal="true" aria-labelledby="prologueRoleModalTitle">
+        <div class="prologue-role-dialog">
+          <header class="prologue-role-dialog-hdr">
+            <h3 class="prologue-role-dialog-title" id="prologueRoleModalTitle">角色图鉴</h3>
+            <button type="button" class="popover-close-btn" id="btnClosePrologueRoleModal" aria-label="关闭角色详情">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+          <div class="prologue-role-dialog-body" id="prologueRoleModalBody"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部中文字幕旁白栏与 11 幕分页推进控制区 -->
+    <footer class="prologue-bottombar" id="prologueBottombar">
+      <div class="prologue-narration-box" id="prologueNarrationBox" aria-live="polite">
+        <div class="prologue-narrator-tag">
+          <span class="prologue-voice-wave" id="prologueVoiceWave" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </span>
+          <span class="prologue-narrator-label">卡美洛守夜叙事者</span>
+        </div>
+        <blockquote class="prologue-narration-quote" id="prologueNarrationQuote">
+          「在古老的不列颠，传说中曾有一座象征荣耀与秩序的王国。而在卡美洛的圆桌旁，一场关于忠诚、背叛与命运的战争，即将开始。」
+        </blockquote>
+      </div>
+
+      <div class="prologue-nav-row" id="prologueNavRow">
+        <div class="prologue-nav-spacer" aria-hidden="true"></div>
+        <div class="prologue-progress-dots" id="prologueProgressDots" role="tablist" aria-label="序幕 11 幕进度"></div>
+        <div class="prologue-nav-actions">
+          <button type="button" class="prologue-page-btn is-prev" id="btnProloguePrev">上一页</button>
+          <button type="button" class="prologue-page-btn is-next" id="btnPrologueNext">下一页</button>
+        </div>
+      </div>
+    </footer>
+  </section>
+
+  <!-- ==================== 顶部极简导航栏 (#mainTopBar · 位置锁定于顶部全宽) ==================== -->
+  <header class="top-bar" id="mainTopBar" role="banner">
+    <div class="top-bar-left">
+      <span class="round-phase-meta" id="topRoundMeta">大厅 · 等待入座</span>
+      <span class="phase-countdown-pill is-hidden" id="topPhaseCountdown" aria-live="off"></span>
+    </div>
+
+    <div class="top-bar-right">
+      <span class="client-seat-pill is-hidden" id="clientSeatPill" title="当前客户端绑定席位">#1 张仁祥</span>
+      <span class="dev-mode-badge is-hidden" id="devModeBadge" title="开发调试模式已开启">DEV</span>
+
+      <button type="button"
+              class="top-icon-btn"
+              id="btnTopQuickMute"
+              aria-pressed="false"
+              aria-label="一键静音或恢复声音"
+              title="一键静音 / 恢复声音">
+        <img src="assets/icons/icon-music-harp.svg" alt="" class="nav-icon-svg" id="topMuteIconImg" />
+      </button>
+
+      <!-- 右上角常驻绿色皇家典籍规则书入口（与序幕中的绿色典籍为同一视觉形态） -->
+      <div class="top-codex-anchor-wrap" id="topCodexAnchorWrap">
+        <button type="button"
+                class="top-codex-book-btn"
+                id="btnOpenGuide"
+                aria-haspopup="dialog"
+                aria-label="打开皇家典籍 · 规则手册"
+                title="皇家典籍 · 规则手册 (THE CODEX OF CAMELOT)">
+          <span class="mini-codex-tome" id="topRightCodexTome">
+            <span class="mini-codex-spine" aria-hidden="true"></span>
+            <img src="assets/prologue/images/prologue-codex-cover.webp" alt="" class="mini-codex-cover-img" />
+            <span class="mini-codex-pages-edge" aria-hidden="true"></span>
+          </span>
+        </button>
+        <div class="codex-docked-toast is-hidden" id="codexDockedToast" role="status">规则典籍已收纳至此 · 可随时查阅</div>
+      </div>
+
+      <button type="button"
+              class="top-icon-btn"
+              id="btnOpenSettings"
+              aria-haspopup="dialog"
+              aria-label="打开声音、动效与圆桌设置"
+              title="声音、动效与圆桌设置">
+        <img src="assets/icons/icon-gear-crest.svg" alt="" class="nav-icon-svg" />
+      </button>
+    </div>
+  </header>
+
+  <!-- 服务端安全校验与联机状态轻量提示条 -->
+  <div class="security-toast-banner is-hidden" id="securityToastBanner" role="alert" aria-live="assertive"></div>
+  <div class="asset-missing-debug-banner is-hidden" id="assetMissingDebugBanner" role="status" aria-live="polite"></div>
+  <div class="hud-hidden-hint-pill is-hidden" id="hudHiddenHintPill" role="status" aria-live="polite">按 H 显示界面</div>
+
+  <!-- 开发测试工具栏 (仅在 ?dev=1 且非真实联机时显示，正常玩家界面完全隐藏) -->
+  <aside class="dev-toolbar is-hidden" id="devToolbar" aria-label="开发调试控制台 (DEV Only)">
+    <div class="dev-toolbar-row">
+      <span class="dev-toolbar-title">DEV 模拟台 (v1.8)</span>
+      <button type="button" class="dev-btn" id="devBtnLaunchPrologue">0.皇家典籍序幕</button>
+      <button type="button" class="dev-btn" data-dev-preset="lobby">1.大厅</button>
+      <button type="button" class="dev-btn" data-dev-preset="role_draw_back">2.六卡扇形</button>
+      <button type="button" class="dev-btn" data-dev-preset="role_draw_lift">3.选中抬升</button>
+      <button type="button" class="dev-btn" data-dev-preset="role_draw_reveal">4.翻面揭晓</button>
+      <button type="button" class="dev-btn" data-dev-preset="role_docked">5.左下角入槽</button>
+      <button type="button" class="dev-btn" data-dev-preset="night_step1">6.夜幕1闭眼纯黑</button>
+      <button type="button" class="dev-btn" data-dev-preset="night_step2">7.夜幕2红方互认</button>
+      <button type="button" class="dev-btn" data-dev-preset="night_step3">8.夜幕3梅林视野</button>
+      <button type="button" class="dev-btn" data-dev-preset="night_step4">9.夜幕4闭眼纯黑</button>
+      <button type="button" class="dev-btn" data-dev-preset="night_step5">10.夜幕5派西视野</button>
+      <button type="button" class="dev-btn" data-dev-preset="night_step6">11.夜幕6黎明破晓</button>
+    </div>
+    <div class="dev-toolbar-row">
+      <button type="button" class="dev-btn" data-dev-preset="round1_select">12.首轮组队</button>
+      <button type="button" class="dev-btn" data-dev-preset="vote_select">13.公投选牌</button>
+      <button type="button" class="dev-btn" data-dev-preset="vote_wait">14.公投等待</button>
+      <button type="button" class="dev-btn" data-dev-preset="vote_reveal">15.公投揭晓</button>
+      <button type="button" class="dev-btn" data-dev-preset="quest_good">16.蓝方金圣杯</button>
+      <button type="button" class="dev-btn" data-dev-preset="quest_evil">17.红方双圣杯</button>
+      <button type="button" class="dev-btn" data-dev-preset="quest_wait">18.任务等待</button>
+      <button type="button" class="dev-btn" data-dev-preset="quest_success_res">19.远征成功过场</button>
+      <button type="button" class="dev-btn" data-dev-preset="quest_fail_res">20.远征失败过场</button>
+      <button type="button" class="dev-btn" data-dev-preset="assassin_wait">25.刺杀等待</button>
+      <button type="button" class="dev-btn" data-dev-preset="assassin_pick">26.刺客指认</button>
+      <button type="button" class="dev-btn" data-dev-preset="assassin_hit_merlin">27.刺杀梅林成功过场</button>
+      <button type="button" class="dev-btn" data-dev-preset="assassin_wrong_target">28.刺杀错误过场</button>
+      <button type="button" class="dev-btn" data-dev-preset="finale_blue_act4">29.蓝胜六卡揭晓</button>
+      <button type="button" class="dev-btn" data-dev-preset="finale_red_act4">30.红胜六卡揭晓</button>
+      <button type="button" class="dev-btn" id="devBtnCycleViewer">切换机位(#1..#6)</button>
+      <button type="button" class="dev-btn" id="devBtnSwitchRejectRule">切换否决房规</button>
+    </div>
+  </aside>
+
+  <!-- ==================== 核心 16:9 2.5D/3D 六机位圆桌舞台容器 ==================== -->
+  <main class="stage-viewport" id="stageViewport">
+    <div class="table-scene-frame" id="tableSceneFrame" data-viewer-seat="1" data-camera-yaw="0" data-seat-crest="LION">
+
+      <!-- #scene: 纯视觉场景层 (SKILL_v2 §4.1 包住第 1–9 层，调色 filter 只作用于 #scene，不污染 #ui) -->
+      <div class="scene-visual-root" id="scene">
+        <!-- Layer #1: 背景 hall-bg-cam1..6.webp + 壁炉暖光泛光 -->
+        <div class="scene-layer layer-bg layer-hall-bg" id="hallBgLayer" aria-hidden="true">
+          <img src="assets/scene/hall-bg-cam1.webp" data-src="assets/scene/hall-bg-cam1.webp" data-last-valid-src="assets/scene/hall-bg-cam1.webp" alt="" class="scene-layer-img" id="hallBackgroundImg" aria-hidden="true" />
+          <div class="layer-bg-hearth-glow" id="hallHearthGlow" aria-hidden="true"></div>
+        </div>
+
+        <!-- Layer #2: 远景雾 2 层 (SKILL_v2 §4.1 & §4.3：只盖在背景上，不盖人物和桌子，3 px/s 与 7 px/s) -->
+        <div class="scene-layer layer-fog-back" id="fxFogBackLayer" aria-hidden="true"></div>
+        <div class="scene-layer layer-fog-mid" id="fxFogMidLayer" aria-hidden="true"></div>
+
+        <!-- Layer #3: 吊灯 chandelier.webp + 烛火预模糊暖光晕 -->
+        <div class="scene-layer layer-chandelier" id="chandelierLayer" data-proj-x="50.00" data-proj-y="14.74" aria-hidden="true">
+          <img src="assets/scene/chandelier.webp" data-src="assets/scene/chandelier.webp" data-last-valid-src="assets/scene/chandelier.webp" alt="" class="scene-layer-img" id="sceneChandelierImg" aria-hidden="true" />
+          <div class="layer-chandelier-bloom" id="chandelierBloom" aria-hidden="true"></div>
+        </div>
+
+        <!-- Layer #5a: 远侧三位骑士立绘 (relSlot 2, 3, 4) + Layer #6 (.rim + .fill) -->
+        <div class="scene-layer layer-far" id="farCharactersLayer" role="region" aria-label="圆桌远侧席位骑士立绘"></div>
+
+        <!-- Layer #4 & #5b: 桌下阴影 (table-camN-shadow.webp 正片叠底) + 3D 渲染圆桌 (table-cam1..6.webp) -->
+        <div class="scene-layer layer-table" id="tableLayer" aria-hidden="true">
+          <img src="assets/scene/table-cam1-shadow.webp" data-src="assets/scene/table-cam1-shadow.webp" data-last-valid-src="assets/scene/table-cam1-shadow.webp" alt="" class="scene-layer-img table-shadow-img" id="tableShadowImg" aria-hidden="true" />
+          <img src="assets/scene/table-cam1.webp" data-src="assets/scene/table-cam1.webp" data-last-valid-src="assets/scene/table-cam1.webp" alt="" class="scene-layer-img" id="tableSurfaceImg" aria-hidden="true" />
+        </div>
+
+        <!-- 桌面世界物件层（出征盾牌锚定 tableSpot、公投月片等） -->
+        <div class="scene-layer layer-table-props layer-tabletop-props" id="tabletopPropsLayer">
+          <div class="seat-table-spots" id="seatTableSpots"></div>
+        </div>
+
+        <!-- Layer #5c: 近侧两位骑士立绘 (relSlot 1, 5) + Layer #6 (.rim + .fill) -->
+        <div class="scene-layer layer-near" id="nearCharactersLayer" role="region" aria-label="圆桌近侧席位骑士立绘"></div>
+
+        <!-- Layer #7: 玫瑰窗光柱 (SKILL_v2 §4.4：只在 Cam4 x≈71%、Cam5 x≈35% 出现，不穿过任何脸) -->
+        <div class="scene-layer layer-rose-shaft" id="fxRoseShaft" data-cam-seat="1" aria-hidden="true"></div>
+
+        <!-- Layer #8: 余烬独立 canvas (SKILL_v2 §4.3：无状态计算 f(fxSeed, now())) -->
+        <canvas class="scene-layer layer-embers" id="fxEmbersCanvas" width="1280" height="720" aria-hidden="true"></canvas>
+
+        <!-- Layer #9: 调色冷灰 soft-light + 16:9 暗角 + 256x256 颗粒 (只作用于 #1–#8) -->
+        <div class="scene-layer layer-grade" id="fxGradeLayer" aria-hidden="true"></div>
+        <div class="scene-layer layer-vignette" id="fxVignetteLayer" aria-hidden="true"></div>
+        <div class="scene-layer layer-grain" id="fxGrainLayer" aria-hidden="true"></div>
+      </div>
+
+      <!-- #ui: 纯交互 UI 层，完全不受 #scene 的 filter / 混色影响 -->
+      <div class="scene-ui-root" id="ui">
+        <!-- Layer 60: .layer-markers 席位名牌、贴在名牌左侧的队长王冠与说话状态点 -->
+        <div class="scene-layer layer-markers seat-table-markers" id="seatTableMarkers"></div>
+      </div>
+
+      <!-- ?debug=layout 几何锚点与裁切框校验叠加层 -->
+      <div class="debug-layout-overlay is-hidden" id="debugLayoutOverlay" aria-hidden="true"></div>
+
+      <!-- 夜晚授权视野环境微光遮罩层（仅在当前客户端睁眼时提供克制烛火景深） -->
+      <div class="night-atmosphere-veil is-hidden" id="nightAtmosphereVeil" aria-hidden="true">
+        <div class="night-chandelier-ember"></div>
+        <div class="night-hearth-ember"></div>
+      </div>
+
+      <!-- 刺客拔剑寒光冲击层 -->
+      <div class="assassin-strike-flash is-hidden" id="assassinStrikeFlash" aria-hidden="true"></div>
+
+      <!-- ==================== Layer 7A: 开局抽取私人身份牌仪式层（真实 6 卡池原子认领） ==================== -->
+      <section class="ceremony-stage-layer is-hidden" id="roleDrawLayer" aria-label="开局抽取身份牌仪式">
+        <div class="ceremony-header">
+          <p class="ceremony-kicker">CAMELOT · DESTINY OF THE ROUND TABLE</p>
+          <h2 class="ceremony-title" id="roleDrawTitle">命运已将身份交付于你</h2>
+          <p class="ceremony-sub" id="roleDrawSub">请从圆桌中央点选一张尚未被认领的密封纹章卡牌，抽取你的本局身份</p>
+        </div>
+
+        <div class="role-draw-fan-stage" id="roleDrawFanStage" role="list" aria-label="六张待抽取身份牌"></div>
+
+        <div class="role-draw-revealed-brief is-hidden" id="roleDrawRevealedBrief"></div>
+
+        <div class="ceremony-actions-bar">
+          <button type="button" class="ceremony-primary-btn" id="btnDrawRoleCard">抽取身份牌</button>
+          <button type="button" class="ceremony-primary-btn is-hidden" id="btnConfirmDrawnRole">确认身份 · 进入夜晚仪式</button>
+        </div>
+      </section>
+
+      <!-- ==================== Layer 7B: 统一六步夜晚仪式与个人视野层 (#nightCeremonyLayer · 结构锁定) ==================== -->
+      <section class="night-ceremony-layer is-hidden" id="nightCeremonyLayer" aria-label="夜晚秘密仪式">
+        <!-- 真实睁眼/闭眼视觉孔径与纯黑遮罩层（闭眼时 100% #000000 纯黑且底层零座位 DOM） -->
+        <div class="night-vision-aperture" id="nightBlackoutCurtain" data-vision-state="closed"></div>
+
+        <!-- 顶栏：全员完全一致的阶段标题与步骤进度 -->
+        <header class="host-mode-topbar" id="nightUnifiedTopbar">
+          <div class="host-topbar-left">
+            <span class="host-mode-title">守夜人仪式 · 六步暗夜圣礼</span>
+            <span class="host-step-pill" id="nightStepIndicator">第 1 / 6 步</span>
+          </div>
+          <div class="host-topbar-right is-hidden" id="nightDevHostControls">
+            <button type="button" class="night-ctrl-chip" id="btnNightModeToggle" title="切换完整仪式或快速仪式">完整仪式</button>
+            <button type="button" class="night-ctrl-chip" id="btnNightPrevStep" title="上一步 (DEV)">上一步</button>
+            <button type="button" class="night-ctrl-chip" id="btnNightNextStep" title="下一步 (DEV)">下一步</button>
+          </div>
+        </header>
+
+        <!-- 中央：全员同步主持台词 + 当前座位专属授权视野说明 -->
+        <div class="host-center-stage" id="nightMinimalHud" aria-live="polite">
+          <div class="night-status-kicker" id="nightStatusKicker">NIGHT OF SECRETS</div>
+          <div class="host-speaker-kicker" id="hostStepTitle">第一幕 · 夜幕降临</div>
+          <blockquote class="host-narration-quote" id="hostNarrationQuote">
+            「所有人闭上眼睛，伸出拳头放在身前。」
+          </blockquote>
+          <p class="host-subtitle-hint" id="nightStatusPrompt">夜幕降临 · 请保持闭眼</p>
+          <div class="night-authorized-note is-hidden" id="nightAuthorizedNote"></div>
+        </div>
+
+        <!-- 底栏：六步进度点 -->
+        <footer class="host-bottom-bar" id="nightUnifiedBottombar">
+          <div class="host-progress-dots" id="nightProgressDots" role="tablist" aria-label="夜晚仪式六步进度"></div>
+        </footer>
+      </section>
+
+      <!-- ==================== Layer 7D: 统一电影过场播放器与结果揭晓层 (CinematicPlayer) ==================== -->
+      <section class="cinematic-player-layer is-hidden"
+               id="cinematicPlayerLayer"
+               data-cinematic-state="IDLE"
+               role="dialog"
+               aria-modal="true"
+               aria-label="电影过场演出">
+        <div class="cinematic-stage-box" id="cinematicStageBox">
+          <video class="cinematic-video-el is-primary-video"
+                 id="cinematicVideoPrimary"
+                 muted
+                 playsinline
+                 webkit-playsinline="true"
+                 preload="metadata"
+                 disablepictureinpicture
+                 controlslist="nodownload nofullscreen noremoteplayback"></video>
+
+          <video class="cinematic-video-el is-branch-video is-hidden"
+                 id="cinematicVideoBranch"
+                 muted
+                 playsinline
+                 webkit-playsinline="true"
+                 preload="none"
+                 disablepictureinpicture
+                 controlslist="nodownload nofullscreen noremoteplayback"></video>
+
+          <img class="cinematic-freeze-frame is-hidden" id="cinematicFreezeFrame" alt="" aria-hidden="true" />
+
+          <div class="cinematic-loading-indicator is-hidden" id="cinematicLoadingIndicator" aria-live="polite">
+            <span class="cinematic-spinner" aria-hidden="true"></span>
+            <span class="cinematic-loading-text">史诗画卷展开中…</span>
+          </div>
+
+          <button type="button"
+                  class="cinematic-subtle-skip"
+                  id="btnCinematicSkip"
+                  aria-label="跳过当前过场动画"
+                  title="跳过本地过场直接查看结果">
+            跳过
+          </button>
+
+          <div class="cinematic-result-overlay is-hidden" id="cinematicResultOverlay" aria-live="assertive">
+            <div class="cinematic-result-card" id="cinematicResultCard">
+              <img src="assets/avalon-tokens/quest-result-success-star.webp"
+                   alt=""
+                   class="cinematic-result-emblem"
+                   id="cinematicResultEmblem" />
+              <div class="cinematic-result-kicker" id="cinematicResultKicker">CAMELOT EXPEDITION</div>
+              <h2 class="cinematic-result-title" id="cinematicResultTitle">远征结果</h2>
+              <p class="cinematic-result-subtitle" id="cinematicResultSubtitle"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== Layer 7C: 终局四幕胜利宣告与六张身份牌揭晓舞台（初始无任何静态角色文本，防 DOM 泄露） ==================== -->
+      <section class="endgame-finale-layer is-hidden" id="endgameFinaleLayer" data-finale-act="1" aria-label="终局胜负宣告与六张角色牌揭晓">
+        <div class="finale-bloom-aura is-blue" id="finaleBloomAura" aria-hidden="true"></div>
+
+        <div class="finale-monumental-header" id="finaleMonumentalHeader">
+          <div class="finale-reason-kicker" id="finaleReasonKicker">终局裁决</div>
+          <h1 class="finale-monumental-title is-blue-victory" id="finaleMonumentalTitle" data-text="胜负揭晓">胜负揭晓</h1>
+          <p class="finale-reason-subtitle" id="finaleReasonSubtitle"></p>
+        </div>
+
+        <div class="finale-cards-grid" id="finaleCardsGrid" role="list"></div>
+
+        <div class="finale-controls-bar" id="finaleControlsBar">
+          <button type="button" class="finale-ctrl-btn" id="btnFinaleReplay" title="重看四幕全屏胜利宣告与六张身份牌依次翻开动画">
+            重看揭晓
+          </button>
+          <button type="button" class="finale-ctrl-btn" id="btnFinaleSkip" title="跳过动画直接呈现最终六张身份卡正面">
+            跳过动画
+          </button>
+          <button type="button" class="finale-ctrl-btn" id="btnOpenMatchReplay" title="打开本局时间线复盘页">
+            复盘
+          </button>
+          <button type="button" class="finale-ctrl-btn" id="btnFinaleToggleRecord" title="打开右侧对局记录">
+            查看对局记录
+          </button>
+          <button type="button" class="finale-ctrl-btn is-primary" id="btnFinaleRestart" title="保留座位，重置房间重新抽身份">
+            再来一局
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== Layer 8 (z-index 80+): 画面近端辅助 HUD 与任务进度铭牌 ==================== -->
+      <!-- 8.0 任务进度 HUD 铭牌（固定在 y 62%–70%、x 38%–62%，不做透视变形，六机位相同） -->
+      <div class="table-center-stage" id="tableCenterStage" aria-label="五轮任务进度与否决计数铭牌">
+        <div class="tabletop-lifecycle-ribbon is-hidden" id="tabletopLifecycleRibbon" role="status" aria-live="polite"></div>
+        <div class="quest-medallions-row" id="questMedallionsRow" role="list"></div>
+        <div class="reject-track-container" id="rejectTrackContainer" aria-label="连续否决计数轨"></div>
+      </div>
+
+      <!-- 8.1 左下角：无外框完整私人身份卡 + 右上角独立小眼睛按钮（热区 36×36px，点击阻止冒泡只切换防窥状态） -->
+      <aside class="near-identity-card is-hidden" id="nearIdentityCard" aria-label="本人私人身份卡">
+        <div class="identity-card-shell">
+          <button type="button"
+                  class="identity-fullcard-btn"
+                  id="btnOpenDossierCard"
+                  aria-haspopup="dialog"
+                  aria-label="点击查看本人角色档案"
+                  title="点击查看角色能力与本局私人情报">
+            <img src="assets/role-cards/card-back-crest.webp"
+                 alt="本人身份牌（防窥闭合）"
+                 class="identity-fullcard-img"
+                 id="myRoleFullCardImg" />
+          </button>
+
+          <!-- 位于身份卡右上角的独立眼睛按钮（热区 36x36px，点击阻止冒泡只切换隐藏状态） -->
+          <button type="button"
+                  class="identity-corner-eye-btn"
+                  id="btnCardPrivacyEye"
+                  aria-label="切换私人身份防窥状态 (Space)"
+                  aria-pressed="true"
+                  title="防窥开关：隐藏或显露身份牌正面与私人情报 (快捷键 Space)">
+            <img src="assets/icons/eye-off.svg" alt="" class="icon-svg" id="cardPrivacyEyeIcon" />
+          </button>
+        </div>
+        <button type="button"
+                class="nominate-self-btn is-hidden"
+                id="btnNominateSelf"
+                aria-pressed="false"
+                title="将自己加入或移出本轮出征队伍">我也出征</button>
+      </aside>
+
+      <!-- 8.2 正中近端：圆桌前沿操作区 (#nearStageConsole) -->
+      <section class="near-stage-console" id="nearStageConsole" aria-label="当前阶段桌面操作区">
+        <div class="console-actions-row">
+          <button type="button" class="record-hdr-btn" id="btnLobbyCopyInvite" title="复制房间邀请链接（不带 seat 参数，供好友点空位入座）">复制邀请链接</button>
+        </div>
+      </section>
+
+      <!-- 8.3 右下角：双态对局记录 (#recordDock · Task 4.4: 仅 compact / reading 两态 + 单一切换入口 + 3 筛选) -->
+      <aside class="record-dock" id="recordDock" data-record-mode="compact" aria-label="对局记录">
+        <header class="record-dock-header" id="recordDockHeader">
+          <div class="record-header-left" id="recordHeaderTitleTrigger" role="button" tabindex="0" title="点击展开完整对局记录">
+            <img src="assets/icons/scroll.svg" alt="" class="icon-svg" />
+            <span class="record-dock-title" id="recordDockTitle">对局记录</span>
+            <span class="record-unread-badge is-hidden" id="recordUnreadBadge" aria-label="未读消息数量">0</span>
+          </div>
+          <div class="record-header-actions">
+            <button type="button"
+                    class="record-hdr-btn"
+                    id="btnRecordReadingToggle"
+                    aria-pressed="false"
+                    title="展开或收起阅读模式">
+              <span id="recordReadingBtnText">展开</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="record-dock-body" id="recordDockBody">
+          <div class="record-filter-bar is-hidden" id="recordFilterBar" role="tablist" aria-label="对局记录筛选">
+            <button type="button" class="record-filter-btn is-active" data-record-filter="all" role="tab" aria-selected="true">全部</button>
+            <button type="button" class="record-filter-btn" data-record-filter="speech" role="tab" aria-selected="false">发言</button>
+            <button type="button" class="record-filter-btn" data-record-filter="event" role="tab" aria-selected="false">事件与票型</button>
+          </div>
+          <div class="record-compact-list" id="recordCompactList" tabindex="0" aria-live="polite"></div>
+          <div class="record-full-list is-hidden" id="recordFullList" tabindex="0" aria-live="polite"></div>
+
+          <form class="record-input-bar" id="recordInputForm" autocomplete="off">
+            <input
+              type="text"
+              class="record-input-field"
+              id="recordInputField"
+              placeholder="向圆桌席位发言（限120字）…"
+              maxlength="120"
+              aria-label="向圆桌席位发言"
+            />
+            <button type="submit" class="record-send-icon-btn" id="btnRecordSend" aria-label="发送发言" title="发送发言">
+              <span class="send-btn-label">发言</span>
+              <svg class="send-arrow-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4 10H15.5M15.5 10L10.5 5M15.5 10L10.5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </form>
+        </div>
+      </aside>
+
+      <!-- 阶段首次进入轻量规则教学小卡片 (#phaseFirstTimeGuideCard · Task 4.9) -->
+      <aside class="phase-first-time-guide-card is-hidden" id="phaseFirstTimeGuideCard" role="region" aria-label="阶段规则提示">
+        <div class="phase-guide-card-header">
+          <span class="phase-guide-card-title" id="phaseGuideCardTitle">阶段规则提示</span>
+        </div>
+        <p class="phase-guide-card-body" id="phaseGuideCardBody"></p>
+        <div class="phase-guide-card-footer">
+          <label class="phase-guide-dont-show-label">
+            <input type="checkbox" id="chkPhaseGuideDontShow" />
+            <span>不再提示</span>
+          </label>
+          <button type="button" class="record-hdr-btn" id="btnPhaseGuideDismiss">知道了</button>
+        </div>
+      </aside>
+
+            <!-- 桌面器物轻量详情浮层 (#tablePopover) -->
+      <div class="table-popover is-hidden" id="tablePopover" role="dialog" aria-modal="false" aria-label="桌面器物详情">
+        <div class="popover-header">
+          <h3 class="popover-title" id="popoverTitle">器物详情</h3>
+          <button type="button" class="popover-close-btn" id="btnClosePopover" aria-label="关闭详情" title="关闭 (Esc)">
+            <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+          </button>
+        </div>
+        <div class="popover-body" id="popoverBody"></div>
+      </div>
+
+      <!-- 模态层 1：精简私人角色档案（初始使用卡背与中性文案，防静态 HTML 泄露） -->
+      <div class="modal-backdrop is-hidden" id="dossierModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="dossierHeaderTitle">
+        <div class="dossier-dialog">
+          <header class="dossier-dialog-header">
+            <h2 class="dossier-dialog-title" id="dossierHeaderTitle">本人角色档案</h2>
+            <button type="button" class="popover-close-btn" id="btnCloseDossierModal" aria-label="关闭角色档案" title="关闭 (Esc)">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+
+          <div class="dossier-dialog-content">
+            <div class="dossier-card-column">
+              <div class="dossier-card-frame">
+                <img src="assets/role-cards/card-back-crest.webp" alt="角色身份牌" class="dossier-card-img" id="dossierCardImg" />
+              </div>
+            </div>
+
+            <div class="dossier-info-column">
+              <div class="dossier-section">
+                <span class="dossier-faction-badge" id="dossierFactionBadge">身份未展开</span>
+              </div>
+
+              <div class="dossier-section">
+                <div class="dossier-label">角色能力</div>
+                <p class="dossier-text" id="dossierAbilityText"></p>
+              </div>
+
+              <div class="dossier-section">
+                <div class="dossier-label" id="dossierIntelHeading">本局私人情报</div>
+                <div class="dossier-intel-box" id="dossierIntelBox"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 系统 B：右上角常驻绿色皇家典籍规则书 (#guideModalBackdrop) ==================== -->
+      <div class="modal-backdrop is-hidden" id="guideModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
+        <div class="rulebook-dialog is-royal-green-codex">
+          <header class="dossier-dialog-header codex-dialog-header">
+            <div class="codex-header-titles">
+              <img src="assets/prologue/images/prologue-codex-cover.webp" alt="" class="codex-header-mini-cover" />
+              <div>
+                <h2 class="dossier-dialog-title" id="guideModalTitle">卡美洛皇家典籍 · 规则书</h2>
+                <span class="codex-header-subtitle">THE ROYAL CODEX OF CAMELOT</span>
+              </div>
+            </div>
+            <button type="button" class="popover-close-btn" id="btnCloseGuideModal" aria-label="关闭规则手册" title="关闭规则手册返回游戏 (Esc)">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+
+          <div class="rulebook-layout">
+            <nav class="rulebook-sidebar" id="rulebookSidebar" aria-label="卡美洛编年史章节目录">
+              <button type="button" class="rulebook-nav-btn is-active" data-chapter="1">第一章 · 30 秒看懂阿瓦隆</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="2">第二章 · 亚瑟王与卡美洛</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="3">第三章 · 阵营与目标</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="4">第四章 · 角色档案</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="5">第五章 · 夜晚闭眼仪式</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="6">第六章 · 五轮任务流程</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="7">第七章 · 任务人数配置</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="8">第八章 · 投票规则</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="9">第九章 · 任务牌与结果</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="10">第十章 · 最终胜负</button>
+              <button type="button" class="rulebook-nav-btn" data-chapter="11">第十一章 · 常见问题</button>
+            </nav>
+
+            <article class="rulebook-page" id="rulebookPageContent" tabindex="0"></article>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模态层 3：个人偏好与圆桌设置浮层 (#settingsModalBackdrop · 个人音频/动效/重播序幕 + 房主大厅房规锁定) -->
+      <div class="settings-popover-backdrop is-hidden" id="settingsModalBackdrop" role="dialog" aria-modal="false" aria-labelledby="settingsModalTitle">
+        <div class="settings-popover-card" id="settingsModal">
+          <header class="settings-popover-header">
+            <h3 class="settings-popover-title" id="settingsModalTitle">声音、动效与圆桌设置</h3>
+            <button type="button" class="popover-close-btn" id="btnCloseSettingsModal" aria-label="关闭设置" title="关闭 (Esc)">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+          <div class="settings-popover-body">
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">游戏动作音效 (SFX)</div>
+                <div class="settings-row-desc">抽牌、守夜钟鸣、盾牌落桌、圣杯与星章音效</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsToggleSound" aria-pressed="true">已开启</button>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">古堡背景环境音 (BGM)</div>
+                <div class="settings-row-desc">壁炉柴火、室内微风与低沉中世纪弦音氛围（支持平滑淡入淡出）</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsToggleBgm" aria-pressed="true">已开启</button>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">守夜与序幕旁白语音</div>
+                <div class="settings-row-desc">控制夜晚六步仪式与皇家典籍序幕的中文旁白语音</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsToggleVoice" aria-pressed="true">已开启</button>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">主音量调节 (<span id="settingsVolumeLabel">75%</span>)</div>
+                <div class="settings-row-desc">全局控制环境氛围、仪式提示与微交互音量</div>
+              </div>
+              <input type="range"
+                     class="settings-volume-slider"
+                     id="inputSettingsVolume"
+                     min="0"
+                     max="100"
+                     step="5"
+                     value="75"
+                     aria-label="主音量调节" />
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">动画强度</div>
+                <div class="settings-row-desc">调节书页翻转、睁眼视野与终局演出幅度</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsAnimIntensity">标准</button>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">减弱动态效果</div>
+                <div class="settings-row-desc">遵循 prefers-reduced-motion，简化过渡动画</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsToggleMotion" aria-pressed="false">已关闭</button>
+            </div>
+
+            <div class="settings-row is-column" id="settingsFxGroupRow">
+              <div class="settings-row-title">
+                <span>史诗光影与氛围分层开关 (SKILL_v2 §4.6)</span>
+                <span class="fx-auto-downgrade-badge is-hidden" id="fxAutoDowngradeBadge">已自动降级</span>
+              </div>
+              <div class="settings-fx-grid">
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxMaster" checked /> <span>总开关 (Master)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxLowQuality" /> <span>低画质档 (Low Quality)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxRim" checked /> <span>角色壁炉轮廓光与补光 (rim)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxGlow" checked /> <span>火源与烛火泛光 (bloom)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxFlicker" checked /> <span>烛火闪烁同步 (flicker)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxFog" checked /> <span>远景双层冷雾 (fog)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxEmbers" checked /> <span>无状态上升余烬 (embers)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxVignette" checked /> <span>16:9 椭圆暗角 (vignette)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxGrade" checked /> <span>冷灰调色层 (grade)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxGrain" checked /> <span>胶片颗粒 (grain)</span></label>
+                <label class="settings-fx-check"><input type="checkbox" id="chkFxRoseShaft" checked /> <span>玫瑰窗暗金光柱 (roseShaft)</span></label>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">皇家典籍史诗序幕</div>
+                <div class="settings-row-desc">重新打开 3D 绿色皇家典籍观看 11 幕卡美洛序章</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsReplayPrologue">重看序幕</button>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">同屋游玩（防偷看）</div>
+                <div class="settings-row-desc" id="settingsSameRoomHint">开启后启用夜晚等亮烛光暗场、静音防窥、刺杀阶段全员盲猜梅林与身份卡 10 秒自动遮蔽</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="toggleSameRoomMode" aria-pressed="false">已关闭</button>
+            </div>
+
+                        <div class="settings-row">
+              <div class="settings-row-info">
+                <div class="settings-row-title">房间否决规则（仅房主大厅可改）</div>
+                <div class="settings-row-desc" id="settingsRejectRuleHint">开局前由房主 #1 设定，开局后全局锁定只读</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsSwitchRejectRule">五次否决红胜</button>
+            </div>
+
+            <div class="settings-row" id="settingsRejoinCodeRow">
+              <div class="settings-row-info">
+                <div class="settings-row-title">本座 8 位回座码（换设备/误关找回）</div>
+                <div class="settings-row-desc" id="settingsRejoinCodeText">尚未认领席位或暂无本机回座码</div>
+              </div>
+              <button type="button" class="settings-toggle-btn" id="btnSettingsPromptRejoin">输入回座码</button>
+            </div>
+
+            <div class="settings-row is-column">
+              <div class="settings-row-title">当前房间规则（服务端权威锁定）</div>
+              <div class="settings-row-desc" id="settingsRoomRuleText">
+                6人标准局（梅林/派西维尔/忠臣×2 对阵 莫甘娜/刺客）· 连续 5 次公投否决后红方直接获胜
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模态层 4：终局单张角色卡牌点击放大检视弹窗（初始使用卡背，仅在 finale 阶段动态填入） -->
+      <div class="modal-backdrop is-hidden" id="finaleCardZoomBackdrop" role="dialog" aria-modal="true" aria-labelledby="zoomCardTitle">
+        <div class="zoom-card-dialog">
+          <header class="dossier-dialog-header">
+            <h3 class="dossier-dialog-title" id="zoomCardTitle">角色身份牌详情</h3>
+            <button type="button" class="popover-close-btn" id="btnCloseZoomCard" aria-label="关闭卡牌放大查看" title="关闭 (Esc)">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+          <div class="zoom-card-body">
+            <img src="assets/role-cards/card-back-crest.webp" alt="角色身份牌大图" class="zoom-card-img" id="zoomCardImg" />
+            <div class="zoom-card-meta" id="zoomCardMeta"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模态层 4B：终局完整时间线复盘页弹窗 (Task 4.8) -->
+      <div class="modal-backdrop is-hidden" id="matchReplayModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="matchReplayModalTitle">
+        <div class="dossier-dialog match-replay-dialog">
+          <header class="dossier-dialog-header">
+            <h3 class="dossier-dialog-title" id="matchReplayModalTitle">本局完整复盘</h3>
+            <button type="button" class="popover-close-btn" id="btnCloseMatchReplayModal" aria-label="关闭复盘页" title="关闭 (Esc)">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+          <div class="match-replay-body" id="matchReplayBody"></div>
+        </div>
+      </div>
+
+            <!-- 模态层 5：回座码展示 / 输入回座码 / 房主释放座位二次确认弹窗 (Task 1.5) -->
+      <div class="modal-backdrop is-hidden" id="rejoinModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="rejoinModalTitle">
+        <div class="dossier-dialog" style="max-width:460px;">
+          <header class="dossier-dialog-header">
+            <h3 class="dossier-dialog-title" id="rejoinModalTitle">席位回座码</h3>
+            <button type="button" class="popover-close-btn" id="btnCloseRejoinModal" aria-label="关闭弹窗">
+              <img src="assets/icons/x.svg" alt="关闭" class="icon-svg" />
+            </button>
+          </header>
+          <div class="dossier-dialog-content" id="rejoinModalBody" style="display:flex;flex-direction:column;gap:12px;padding:16px;"></div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <script type="module" src="js/world.js"></script>
+  <script src="js/fx/clock.js"></script>
+  <script src="js/fx/lighting.js"></script>
+  <script src="js/fx/embers.js"></script>
+  <script src="js/fx/atmosphere.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

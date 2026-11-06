@@ -1,0 +1,205 @@
+/* R9: presentation-only art direction. No Java state, rules, or scene pixels changed.
+   This stylesheet is loaded after heritage.css. One contained layer for the review
+   avoids destructively modifying the verified R8 layout and preserves A/B fallbacks. */
+:root{--r9-warm:#e9cba0;--r9-border:#9e774a;--r9-amber:#dcac69;--r9-obsidian:#100c0a}
+/* Anchor source art to its original 640:880 proportions. Never stretch gilded borders. */
+.draw-card img, .action-panel .physical-card img {
+  width:100%!important;height:auto!important;max-height:none!important;object-fit:contain!important;aspect-ratio:8/11!important;
+}
+.modal .role-reveal img{height:auto;object-fit:contain;}
+.identity-mini #mini-role-card{width:clamp(82px,7.1vw,108px)!important;height:auto!important;max-height:none!important;aspect-ratio:3/4!important;object-fit:contain!important;}
+/* The tree is reserved for royal codices. Identity backs keep their independent
+   octagonal heraldic crest, with a subdued physical-card edge. */
+.modal .draw-card{flex:0 1 clamp(98px,7.9vw,137px);width:clamp(98px,7.9vw,137px);padding:0;border:0;}
+.modal .draw-card img{border:0!important;filter:brightness(1.08) saturate(.9);box-shadow:0 19px 30px #000b,0 2px 0 rgba(194,157,93,.44);}
+.modal .draw-card:hover{filter:drop-shadow(0 0 13px rgba(215,169,97,.35));}
+/* An object, not another tiny toolbar: keep the codex readable at normal 1080p. */
+#rules-open{width:72px!important;height:75px!important;transform-origin:80% 0;}
+#rules-open img{height:69px!important;width:auto;max-width:70px;filter:drop-shadow(0 7px 12px #000e) saturate(.92) brightness(1.12)!important;}
+#rules-open:hover img{transform:translateY(-5px) rotate(-4deg) scale(1.045)}
+#rules-open::after{font-size:12px!important;bottom:-3px!important;color:#e9c69a;}
+/* Deliberate hierarchy: scene first, a single contextual action and one transcript. */
+.topbar{background:linear-gradient(180deg,rgba(4,3,2,.86),transparent 97%)}
+.topbar .status{font-size:16px!important;font-weight:500!important;letter-spacing:.04em!important;}
+.action-panel{background:linear-gradient(170deg,rgba(17,12,8,.80),rgba(7,5,4,.88))!important;
+  border:none!important;border-top:1px solid rgba(240,203,146,.36)!important;
+  backdrop-filter:blur(18px) saturate(117%)!important;
+  box-shadow:0 16px 50px #000b,0 -8px 35px #0004!important;}
+.action-panel .btn.primary{background:linear-gradient(180deg,#d6ba90,#aa8559)!important;
+  border:1px solid rgba(244,206,149,.7)!important;color:#21140c!important;
+  letter-spacing:.05em;font-weight:600;box-shadow:inset 0 1px rgba(255,244,223,.4),0 3px 10px #0007!important;}
+.dialogue-panel:not(.expanded){background:linear-gradient(145deg,rgba(14,9,7,.83),rgba(10,8,6,.78))!important;
+  border:0!important;border-top:1px solid rgba(237,193,123,.26)!important;
+  backdrop-filter:blur(16px)!important;}
+.dialogue-panel:not(.expanded) .section-head{font-size:14px;}
+.dialogue-panel:not(.expanded) .dialogue p{font-size:15px!important;line-height:1.54;}
+/* Five genuine table props. Visual dimensions now preserve enough detail to read
+   the forged star; they sit on the wood and cast their own contact shadows. */
+.stage .table-quest-track{
+ top:69.7%;gap:clamp(5px,.9vw,15px)!important;
+ padding:0!important;perspective:none;
+ transform:translate(-50%,-50%) perspective(750px) rotateX(24deg)!important;
+ border:0!important;background:transparent!important;pointer-events:auto;
+}
+.stage .table-quest-track .quest-icon{
+ position:relative;display:flex!important;flex-direction:column;align-items:center;
+ width:clamp(47px,4.6vw,70px)!important;min-width:0!important;
+ gap:2px!important;opacity:1!important;transform:none!important;
+ filter:none!important;text-shadow:0 1px 4px #000;
+}
+.stage .table-quest-track .quest-icon::before{display:none!important;}
+.stage .table-quest-track .quest-coin{
+ position:relative;display:grid;place-items:center;
+ width:clamp(42px,4.15vw,64px);height:clamp(42px,4.15vw,64px);
+ border-radius:50%;
+ border:2px solid #5e4627;
+ background:radial-gradient(circle at 30% 20%,#d3b17b 0%,#967042 28%,#3b2b1b 55%,#130e09 83%),
+             linear-gradient(115deg,#c9a46b,#1f140c);
+ box-shadow:inset 0 1px 2px #fff5c55c,inset 0 -4px 6px #000b,
+            0 1px 0 #ebbf7d80,0 4px 2px #170b0599,0 9px 12px #000b;
+}
+.stage .table-quest-track .quest-coin::after{
+ content:'';position:absolute;inset:5px;border:1px solid rgba(238,199,130,.47);border-radius:50%;pointer-events:none;
+ box-shadow:inset 0 1px 2px rgba(8,6,3,.8);
+}
+.stage .table-quest-track .quest-coin-star{
+ width:76%!important;height:76%!important;max-height:none!important;
+ object-fit:contain!important;filter:brightness(1.12) sepia(.13) drop-shadow(0 2px 2px #0008)!important;
+}
+.stage .table-quest-track .quest-pending .quest-coin{
+ background:radial-gradient(circle at 30% 18%,#9b815e,#493a2a 44%,#171410 85%);
+ border-color:#756044;filter:saturate(.59) brightness(.82);
+}
+.stage .table-quest-track .quest-pending .quest-coin-star{filter:grayscale(.95) brightness(.83) drop-shadow(0 2px 2px #0009)!important;}
+.stage .table-quest-track .quest-current .quest-coin{
+ border-color:#e2b16f;box-shadow:inset 0 1px 3px #fff5c59c,inset 0 -4px 7px #0008,0 3px 1px #6a4024,0 7px 18px #000c,0 0 18px #e9ac5166;
+}
+.stage .table-quest-track .quest-evil .quest-coin{
+ background:radial-gradient(circle at 29% 18%,#8d7774,#463938 43%,#111215 85%);border-color:#565257;
+}
+.stage .table-quest-track .quest-evil .quest-coin-star{filter:grayscale(1) brightness(.95) drop-shadow(0 2px 2px #000)!important;}
+.stage .table-quest-track .quest-number,.stage .table-quest-track .quest-required{
+ display:block!important;white-space:nowrap;margin:0!important;padding:0!important;line-height:1.08!important;
+ color:#d5b383;font:600 clamp(10px,.95vw,14px) Georgia,serif;
+}
+.stage .table-quest-track .quest-required{font:500 clamp(10px,.78vw,12px) 'Microsoft YaHei',sans-serif;color:#e2c195;}
+.stage .table-quest-track .quest-pending .quest-number,.stage .table-quest-track .quest-pending .quest-required{color:#a88d6a;}
+/* The selected team is a small enamel shield by the real player's seat, never a
+   second row of generic circular portraits. */
+.seat-marker.nominated .seat-expedition{width:clamp(23px,1.9vw,31px)!important;height:auto!important;max-height:none;left:calc(100% + 3px);
+ filter:drop-shadow(0 2px 5px #000d) drop-shadow(0 0 5px rgba(214,171,97,.32));}
+.seat-marker.nominated{color:#f6dbaa!important;}
+.seat-marker .seat-vote-token{object-fit:contain;border:none!important;background:rgba(0,0,0,.18)!important;box-shadow:0 1px 7px #0008;}
+/* Real printed paper cards take the spotlight when selected. Do not squeeze
+   their 8:11 image ratio to a fixed max-height and deform the metal goblets. */
+body[data-phase="VOTE"] .action-panel,body[data-phase="QUEST"] .action-panel{
+ width:min(570px,51vw)!important;max-height:min(460px,64vh)!important;
+ bottom:clamp(12px,1.7vh,25px)!important;padding:10px 12px 15px!important;
+ background:linear-gradient(180deg,rgba(15,11,8,.08),rgba(9,6,4,.41))!important;
+}
+body[data-phase="VOTE"] .action-panel h2,body[data-phase="QUEST"] .action-panel h2{
+ color:#f5dcb3;font-size:21px!important;margin-bottom:10px!important;letter-spacing:.05em;
+}
+body[data-phase="VOTE"] .action-panel .physical-card,body[data-phase="QUEST"] .action-panel .physical-card{
+ position:relative;flex:0 1 clamp(140px,12.5vw,186px)!important;
+ width:clamp(140px,12.5vw,186px)!important;max-width:none!important;
+ height:auto!important;margin:0!important;transform-origin:bottom center;
+}
+body[data-phase="VOTE"] .action-panel .physical-card img,body[data-phase="QUEST"] .action-panel .physical-card img{
+ width:100%!important;height:auto!important;max-height:none!important;aspect-ratio:8/11!important;
+ filter:brightness(1.07) saturate(.97) contrast(1.06) drop-shadow(0 15px 17px #000f)!important;
+ border-radius:8px!important;
+}
+body[data-phase="VOTE"] .action-panel .physical-card:hover:not(:disabled),body[data-phase="QUEST"] .action-panel .physical-card:hover:not(:disabled){transform:translateY(-8px) rotate(-1deg)!important;}
+body[data-phase="VOTE"] .action-panel .physical-card.picked,body[data-phase="QUEST"] .action-panel .physical-card.picked{
+ transform:translateY(-12px) scale(1.035)!important;filter:drop-shadow(0 0 12px rgba(246,204,135,.6));
+}
+body[data-phase="VOTE"] .action-panel .physical-card.sealed img,body[data-phase="QUEST"] .action-panel .physical-card.sealed img{
+ filter:saturate(.85) brightness(.92) drop-shadow(0 13px 14px #000d)!important;
+}
+/* Status is indicated by the seal, not by hiding a card in darkness. */
+body[data-phase="QUEST"] .action-panel .physical-card.sealed::after{box-shadow:0 3px 9px #000b;}
+/* Heroic role revelation: image sharp, text readable, no monumental generic popover. */
+body[data-phase="DRAW"] .modal,body[data-phase="INTEL"] .modal{
+ background:radial-gradient(ellipse at 50% 20%,rgba(38,37,28,.9),rgba(14,12,9,.96) 73%);
+ border:1px solid rgba(202,165,107,.31);box-shadow:0 40px 100px #000f;
+}
+body[data-phase="DRAW"] .modal{width:min(890px,calc(100vw - 40px));}
+body[data-phase="DRAW"] .modal .card-picker{max-width:775px;margin:31px auto 18px;}
+body[data-phase="DRAW"] .modal .card-picker .draw-card{margin:0 -8px;}
+body[data-phase="DRAW"] .modal .card-picker .draw-card img{box-shadow:0 15px 35px #000e;}
+body[data-phase="INTEL"] .modal{width:min(795px,calc(100vw - 40px));}
+body[data-phase="INTEL"] .modal .role-reveal img{width:min(36%,240px);height:auto;object-fit:contain;box-shadow:0 12px 44px #000e;}
+body[data-phase="INTEL"] .intel-text{font-size:18px!important;line-height:1.85!important;}
+/* A real two-page codex: typography is HTML, not AI-generated unreadable labels. */
+#overlay:has(.royal-book){background:rgba(1,1,1,.73);backdrop-filter:blur(9px);}
+.modal:has(.royal-book){width:min(1100px,calc(100vw - 24px));max-height:min(92vh,820px);overflow:auto;padding:20px 30px 23px;
+ background:transparent;border:none;box-shadow:none;}
+.modal:has(.royal-book) .eyebrow,.modal:has(.royal-book) h2{display:none;}
+.modal:has(.royal-book) .close{z-index:9;right:39px;top:41px;background:#24190fcf;border:1px solid #9b7545;
+ border-radius:50%;width:39px;height:39px;color:#ead4ac;}
+.royal-book{display:grid;grid-template-columns:1fr 1fr;position:relative;isolation:isolate;gap:0;
+ padding:20px 20px 10px;border:2px solid #876238;border-radius:15px 19px 19px 15px;
+ box-shadow:0 0 0 7px #251a0f,0 0 0 10px #92673444,0 25px 65px #000e;
+ background:linear-gradient(90deg,#231609,#ad9268 3%,#27190e 5%,#1f1209 51%,#3c2513 98%,#1b1209);
+}
+.royal-book-page{position:relative;min-height:460px;text-align:left;padding:28px 34px 36px;
+ background:
+ radial-gradient(circle at 25% 10%,rgba(255,250,216,.7),transparent 36%),
+ repeating-linear-gradient(5deg,rgba(115,75,33,.021) 0 1px,transparent 1px 5px),
+ linear-gradient(110deg,#b29b70 0%,#ead5a6 14%,#dfc798 84%,#ab895b 100%);
+ box-shadow:inset 0 0 22px #5735165c;color:#32241a;
+}
+.royal-book-page.book-left{border-radius:6px 0 0 6px;box-shadow:inset -17px 0 19px #47311b31,inset 7px 0 11px #53381855;}
+.royal-book-page.book-right{border-radius:0 6px 6px 0;box-shadow:inset 17px 0 19px #39271831,inset -7px 0 12px #53381855;}
+.royal-book-page.book-right::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(#4f371f,#c7ac78,#483019);box-shadow:0 0 13px #382617;}
+.royal-book .book-ornament{text-align:center;color:#825725;font-size:24px;margin-bottom:5px;}
+.royal-book .book-kicker{text-align:center;font-size:10px;letter-spacing:.33em;color:#76572d;}
+.royal-book h3{text-align:center;font-family:Georgia,'Noto Serif SC',serif;font-weight:600;font-size:35px;letter-spacing:.20em;margin:5px 0 12px;color:#4d2e19;}
+.royal-book .book-rule-title{font-family:'Noto Serif SC',serif;font-size:20px;font-weight:600;
+ border-bottom:1px solid #aa814b82;padding-bottom:10px;margin-bottom:19px;text-align:center;color:#5b391e;}
+.royal-book .book-rule{margin:0 0 17px;}
+.royal-book .book-rule h4{font-size:16px;margin:0 0 4px;font-weight:600;color:#5d321a;}
+.royal-book .book-rule p{color:#433123!important;font:400 14px/1.73 'Noto Serif SC','Microsoft YaHei',serif;margin:0;}
+.royal-book-foot{grid-column:1/-1;text-align:center;padding:8px 0 2px;}
+.royal-book .book-restart{border:0;background:none;color:#e3bd84;font-size:14px;opacity:.75;padding:4px 14px;cursor:pointer;}
+.royal-book .book-restart:hover{opacity:1;text-decoration:underline;}
+/* Focus visible preserves usability without drawing permanent mini-boxes. */
+#rules-open:focus-visible,.royal-book button:focus-visible,.draw-card:focus-visible{outline:2px solid #f8d494;outline-offset:4px;}
+@media(max-width:1150px) and (min-width:761px){
+ .stage .table-quest-track .quest-icon{width:49px!important;}
+ .stage .table-quest-track .quest-coin{width:46px;height:46px;}
+ body[data-phase="VOTE"] .action-panel .physical-card,body[data-phase="QUEST"] .action-panel .physical-card{width:clamp(108px,12vw,155px)!important;flex-basis:clamp(108px,12vw,155px)!important;}
+ .royal-book-page{padding:26px 23px;}
+}
+@media(max-width:760px){
+ #rules-open{width:43px!important;height:44px!important;}
+ #rules-open img{height:39px!important;max-width:40px;}
+ .topbar .status{font-size:12px!important;}
+ .identity-mini #mini-role-card{width:59px!important;height:78px!important;aspect-ratio:3/4!important;}
+ .stage .table-quest-track{top:69%!important;gap:5px!important;transform:translate(-50%,-50%) perspective(380px) rotateX(20deg)!important;}
+ .stage .table-quest-track .quest-icon{width:clamp(27px,8vw,38px)!important;gap:0!important;}
+ .stage .table-quest-track .quest-coin{width:clamp(23px,6.2vw,32px);height:clamp(23px,6.2vw,32px);border-width:1px;}
+ .stage .table-quest-track .quest-coin::after{inset:3px;}
+ .stage .table-quest-track .quest-coin-star{width:74%!important;height:74%!important;}
+ .stage .table-quest-track .quest-number{font-size:10px!important;}
+ .stage .table-quest-track .quest-required{font-size:10px!important;}
+ body[data-phase="VOTE"] .action-panel,body[data-phase="QUEST"] .action-panel{width:100%!important;max-height:none!important;bottom:auto!important;
+   background:rgba(15,11,9,.79)!important;}
+ body[data-phase="VOTE"] .action-panel .physical-card,body[data-phase="QUEST"] .action-panel .physical-card{width:min(37vw,156px)!important;flex-basis:min(37vw,156px)!important;}
+ body[data-phase="DRAW"] .modal{width:calc(100vw - 18px);}
+ body[data-phase="DRAW"] .modal .card-picker .draw-card{margin:0 -4px;flex-basis:17%;width:17%;}
+ body[data-phase="INTEL"] .intel-text{font-size:15px!important;}
+ .modal:has(.royal-book){width:calc(100vw - 8px);padding:10px 13px;max-height:94vh;}
+ .modal:has(.royal-book) .close{right:20px;top:18px;}
+ .royal-book{display:block;max-height:84vh;overflow:auto;padding:8px;border:1px solid #9c743f;}
+ .royal-book-page{min-height:0;padding:21px 22px;}
+ .royal-book-page.book-left,.royal-book-page.book-right{border-radius:3px;}
+ .royal-book-page.book-right{border-top:1px solid #ac895e;}
+ .royal-book h3{font-size:27px;}
+ .royal-book .book-rule-title{font-size:19px;}
+ .royal-book .book-rule p{font-size:14px!important;}
+}
+@media(prefers-reduced-motion:reduce){
+ .stage .table-quest-track .quest-icon,.draw-card,.physical-card{transition:none!important;}
+}

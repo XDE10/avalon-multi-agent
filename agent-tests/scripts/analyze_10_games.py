@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Local-only audit report for real model games. Never requires or prints API keys."""
+from __future__ import annotations
+import collections, json, re, statistics, sys
+from pathlib import Path
+
+# USD / 1M tokens; nominal values, not a receipt. Caching/Go allowance can differ.
+RATES={
+ 'gpt-6-luna':(.10,.50),
+ 'gpt-5.4-nano':(.20,1.25),
+ 'deepseek-v4.1-flash':(.30,1.20),
+ 'glm-5.3-flash':(.15,.50),
+ 'qwen3.8-flash':(.15,.47),
+ 'minimax-m3':(.30,1.20),
+ 'claude-haiku-5-5':(.10,.50),
+ 'mimo-v2.6-flash-free':(.0,.0),
+ 'mimo-v2.6-flash':(.14,.28),
+ 'beam-free':(.0,.0),
+ 'mimo-v2.5':(.14,.28),
+ 'mimo-v2.6-pro':(.435,.87),
+ 'minimax-m3.1-flash':(.30,1.20),
+}
+def analyze(path:Path):
+    events=[]
+    for line in path.read_text(encoding='utf-8').splitlines():
+        try:events.append(json.loads(line))
+        except json.JSONDecodeError:continue
+    by_game=collections.defaultdict(list)
+    for e in events:by_game[int(e.get('game',0))].append(e)
+    preflight=[e for e in by_game[0] if e.get('kind')=='model_call']
+    per_game=[]
+    aggregated=collections.defaultdict(lambda: {
+        'attempts':0,'successes':0,'recovered_via_retry':0,'physical_requests':0,
+        'failures':collections.Counter(),'in_tokens':0,'out_tokens':0,'latencies':[],'reported_allowance':[],
+        'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter()
+    })
+    for g in sorted(i for i in by_game if i>0):
+        ev=by_game[g]
+        calls=[e for e in ev if e.get('kind')=='model_call']
+        raw_fallbacks=[e for e in ev if e.get('kind')=='agent_fallback']
+        seen_fallback_ids=set()
+        fallbacks=[]
+        for i,event in enumerate(raw_fallbacks):
+            # Legacy rows lack action_id; do not accidentally collapse separate actions.
+            action_id=event.get('action_id') or f'legacy_fallback_{i}'
+            if action_id in seen_fallback_ids:continue
+            seen_fallback_ids.add(action_id)
+            fallbacks.append(event)
+        validation_failures=[e for e in ev if e.get('kind')=='model_validation_failure']
+        actions=[e for e in ev if e.get('kind')=='game_action']
+        ends=[e for e in ev if e.get('kind')=='game_end']
+        failures=[e for e in calls if e.get('outcome')!='success']
+        recovered=[e for e in calls if e.get('outcome')=='success' and int(e.get('physical_http_requests',1) or 1)>1]
+        participants={e['model'] for e in calls if e.get('outcome')=='success'}
+        mode=next((e.get('seat_1_mode') for e in ev if e.get('kind')=='game_start'),'script')
+        by_seat={e.get('seat'):e.get('model') for e in calls if e.get('seat') in (1,2,3,4,5,6)}
+        required=set(by_seat.values())
+        expected_seats=set(range(1,7)) if mode=='model' else set(range(2,7))
+        # Only one deliberate duplication is permitted: seat 2 and seat 6 share DS.
+        model_seats=collections.defaultdict(list)
+        for seat_id,model_id in by_seat.items():model_seats[model_id].append(seat_id)
+        permitted_duplicates=all(len(seats)==1 or (model_id=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
+                                 for model_id,seats in model_seats.items())
+        seat_coverage=set(by_seat)==expected_seats and permitted_duplicates
+        stable_assignments=all(e.get('model')==by_seat.get(e.get('seat')) for e in calls)
+        official_calls=bool(calls) and all(e.get('endpoint_official') is True for e in calls)
+        complete=bool(ends)
+        strict_live=complete and official_calls and not failures and not fallbacks and seat_coverage and stable_assignments and participants==required
+        all_mock_success=complete and not official_calls and not failures and not fallbacks and seat_coverage and stable_assignments and participants==required
+        texts=[m.get('text','') for e in actions for m in e.get('new_messages',[]) if isinstance(m,dict) and (mode=='model' or m.get('seat')!=1)]
+        generic=len({x.strip() for x in texts})/len(texts) if texts else 0
+        known_debugs=[t for t in texts if re.search(r'\{\s*\d+\s*=|\[[1-6],\s*[1-6]\]|\btrue\b|\bfalse\b',t)]
+        interactive_hits=sum(1 for t in texts if re.search(r'#[1-6]|张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇|队长|上一轮|上轮|提名|票型',t))
+        complete_punct=sum(1 for t in texts if t.strip() and t.strip()[-1] in '。！？!?…~”’」』）)')
+        per_game.append({
+           'game':g,'completed':complete,'seat_1_mode':mode,'model_count_required':len(required),
+           'strict_full_model_game':strict_live,'all_mock_success':all_mock_success,
+           'winner':ends[0].get('winner') if ends else None,
+           'human_role':ends[0].get('human_role') if ends else None,
+           'actions':len(actions),'model_calls':len(calls),'model_success':len(calls)-len(failures),
+           'physical_http_requests':sum(int(c.get('physical_http_requests',1) or 0) for c in calls),
+           'model_recovered_by_retry':len(recovered),
+           'model_fail':len(failures),'agent_fallback':len(fallbacks),
+           'validation_failure_events':len(validation_failures),
+           'raw_fallback_events':len(raw_fallbacks),
+           'duplicate_fallback_events':len(raw_fallbacks)-len(fallbacks),
+           'models_successful':sorted(participants),'ai_lines':len(texts),
+           'distinct_speech_fraction':round(generic,3),
+           'interactive_speech_fraction':round(interactive_hits/len(texts),3) if texts else 0.0,
+           'complete_sentence_fraction':round(complete_punct/len(texts),3) if texts else 0.0,
+           'debug_format_speech_hits':len(known_debugs),
+           'reason_counts':dict(collections.Counter(e.get('reason','unknown') for e in fallbacks)),
+        })
+        for e in calls:
+            a=aggregated[e.get('model','unknown')]
+            a['attempts']+=1
+            phys=int(e.get('physical_http_requests',1) or 1)
+            a['physical_requests']+=phys
+            if e.get('outcome')=='success':
+                a['successes']+=1
+                if phys>1:a['recovered_via_retry']+=1
+            else:a['failures'][str(e.get('outcome'))]+=1
+            attempt_rows=e.get('attempts')
+            if isinstance(attempt_rows,list) and attempt_rows and any('usage_reported' in x for x in attempt_rows if isinstance(x,dict)):
+                # R12.1: sum every physical HTTP response, including errors and retries.
+                for attempt in attempt_rows:
+                    if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:continue
+                    if attempt.get('outcome')!='success':
+                        a['physical_failures'][str(attempt.get('outcome'))]+=1
+                    if attempt.get('usage_reported') is True:
+                        a['usage_reported_attempts']+=1
+                        a['in_tokens']+=int(attempt.get('input_tokens',0) or 0)
+                        a['out_tokens']+=int(attempt.get('output_tokens',0) or 0)
+                        raw=attempt.get('usage') or {}
+                        if isinstance(raw,dict) and raw.get('opencode_allowance') is not None:
+                            a['reported_allowance'].append(raw.get('opencode_allowance'))
+                    else:
+                        a['usage_missing_attempts']+=1
+            else:
+                # R12 and earlier: only final HTTP response usage was retained.
+                # Mark earlier attempts as UNKNOWN, never misrepresent their cost as $0.
+                usage=e.get('usage',{})
+                unknown=max(0,phys-1)
+                if isinstance(usage,dict) and any(k in usage for k in ('prompt_tokens','input_tokens')):
+                    a['usage_reported_attempts']+=1
+                    a['in_tokens']+=int(usage.get('prompt_tokens',usage.get('input_tokens',0)) or 0)
+                    a['out_tokens']+=int(usage.get('completion_tokens',usage.get('output_tokens',0)) or 0)
+                    if usage.get('opencode_allowance') is not None:
+                        a['reported_allowance'].append(usage.get('opencode_allowance'))
+                else:
+                    unknown+=1
+                a['usage_missing_attempts']+=unknown
+            a['latencies'].append(float(e.get('latency_ms',0)))
+    model_stats={}
+    cost=0
+    total_unknown_usage=0
+    unknown_priced_models=[]
+    for model,r in aggregated.items():
+        rate=RATES.get(model,(0,0))
+        estimate=(r['in_tokens']*rate[0]+r['out_tokens']*rate[1])/1_000_000
+        cost+=estimate
+        total_unknown_usage+=r['usage_missing_attempts']
+        if model not in RATES:unknown_priced_models.append(model)
+        model_stats[model]={
+          'calls':r['attempts'],'success':r['successes'],
+          'recovered_via_retry':r['recovered_via_retry'],
+          'physical_http_requests':r['physical_requests'],
+          'failures':dict(r['failures']),
+          'input_tokens':r['in_tokens'],'output_tokens':r['out_tokens'],
+          'usage_reported_attempts':r['usage_reported_attempts'],
+          'usage_missing_attempts':r['usage_missing_attempts'],
+          'physical_failure_outcomes':dict(r['physical_failures']),
+          'cost_estimate_complete':r['usage_missing_attempts']==0 and model in RATES,
+          'latency_median_ms':round(statistics.median(r['latencies']),1) if r['latencies'] else 0,
+          'nominal_estimated_usd':round(estimate,5),
+          'opencode_allowance_raw_samples':r['reported_allowance'][-3:],
+        }
+    required_preflight=6 if any(g['seat_1_mode']=='model' for g in per_game) or any(e.get('seat')==1 for e in preflight) else 5
+    preflight_by_seat={}
+    for event in preflight:
+        preflight_by_seat[event.get('seat')]=event
+    successful_last=list(preflight_by_seat.values())
+    preflight_models=collections.defaultdict(list)
+    for seat_id,event in preflight_by_seat.items():preflight_models[event.get('model')].append(seat_id)
+    preflight_distinct=all(len(seats)==1 or (m=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
+                           for m,seats in preflight_models.items())
+    preflight_coverage=set(preflight_by_seat)==(set(range(1,7)) if required_preflight==6 else set(range(2,7)))
+    result={
+      'disclaimer':'Six independent agents may use five model IDs because seats 2/6 share DeepSeek. Seat #1 is simulated, not a human. All-live requires zero model errors and zero agent fallbacks.',
+      'preflight_calls':len(preflight),'preflight_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is True for e in successful_last),
+      'preflight_mock_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is False for e in successful_last),
+      'games_started':len(per_game),'games_completed':sum(x['completed'] for x in per_game),
+      'games_full_six_model':sum(x['strict_full_model_game'] and x['seat_1_mode']=='model' for x in per_game),
+      'games_full_five_model_script_baseline':sum(x['strict_full_model_game'] and x['seat_1_mode']=='script' for x in per_game),
+      'games_mixed_or_failed':sum(not x['strict_full_model_game'] for x in per_game),
+      'games_all_mock_success':sum(x['all_mock_success'] for x in per_game),
+      'model_stats':model_stats,'nominal_total_estimated_usd':round(cost,5),
+      'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models),
+      'models_without_reference_rate':unknown_priced_models,
+      'physical_requests_with_unknown_usage':total_unknown_usage,
+      'games':per_game,
+    }
+    lines=['# 阿瓦隆：10 局六模型 API 对局独立审查 (R12 引擎)','',
+           '> 默认 #1 也由独立模型扮演；这是六个模型模拟玩家自动对局，不是真人亲自参与。仅在六个独立席位均成功响应（#2/#6 可共享 DeepSeek）、全程无任何回退、且访问官方 HTTPS 端点时，才计为六模型全在线。','',
+           f'- 官方 HTTPS API 预检：{len(preflight)} 次，{"通过" if result["preflight_pass"] else "未通过"}',
+           f'- 本地模拟 API 预检：{"通过" if result["preflight_mock_pass"] else "不适用或未通过"}',
+           f'- 已完赛：{result["games_completed"]} / {result["games_started"]}',
+           f'- 六模型严格全在线（仅官方 HTTPS 端点）：{result["games_full_six_model"]} 局',
+           f'- 五模型+脚本对照组严格在线：{result["games_full_five_model_script_baseline"]} 局',
+           f'- 非官方模拟端点全部响应成功：{result["games_all_mock_success"]} 局（不是真实在线局）',
+           f'- 未认证为真实在线：{result["games_mixed_or_failed"]} 局（包括本地 mock、模型失败或规则回退）',
+           f'- 标准费率估算：${cost:.5f}（含不计入预检的游戏调用；缓存、Go allowance 另计）','',
+           '## 逐局数据','',
+           '| 局 | #1 控制 | 完赛 | 全在线 | 模型成功/总调用 | 重试自愈 | 回退 | 台词条数 | 唯一率 | 句子完整率 | 胜方 |','|---|---|---|---|---|---:|---:|---:|---:|---:|---|']
+    for g in per_game:
+        lines.append(f'| {g["game"]} | {g["seat_1_mode"]} | {"是" if g["completed"] else "否"} | {"是" if g["strict_full_model_game"] else "否"} | {g["model_success"]}/{g["model_calls"]} | {g["model_recovered_by_retry"]} | {g["agent_fallback"]} | {g["ai_lines"]} | {g["distinct_speech_fraction"]:.1%} | {g["complete_sentence_fraction"]:.1%} | {g["winner"] or "—"} |')
+    lines+=['','## 按模型调用与费用','',
+      '| 模型 | 成功/逻辑调用 | HTTP 次数 | 重试自愈 | 已知输入 Token | 已知输出 Token | 用量未知 HTTP | 中位时延 (ms) | 已知用量估算 USD | 逻辑错误 |',
+      '|---|---:|---:|---:|---:|---:|---:|---:|---:|---|']
+    for model,row in model_stats.items():
+        lines.append(f'| {model} | {row["success"]}/{row["calls"]} | {row["physical_http_requests"]} | {row["recovered_via_retry"]} | {row["input_tokens"]} | {row["output_tokens"]} | {row["usage_missing_attempts"]} | {row["latency_median_ms"]} | ${row["nominal_estimated_usd"]:.5f} | {row["failures"]} |')
+    lines+=['','## 需人工进一步评价的项目','',
+      '- 每名室友是否在跨轮次持续维持自身立场与独立人格。',
+      '- 是否真正回应上一位发言、辨认对话中实际存在的证据。',
+      '- 非法 JSON、模型超时、角色泄露、投票自相矛盾是否发生。',
+      '- 刺客命中是否依赖公开证据，而不是获取非法的身份信息。',
+      '- 输入的完整提示与私人知识属于敏感对局审查资料，不应复制到游戏聊天或公共仓库。',
+      '',f'完整机器数据：{path.name}、summary.json。','']
+    return result,'\n'.join(lines)
+
+def main():
+    if len(sys.argv)!=2:raise SystemExit('usage: analyze_10_games.py /path/to/events.jsonl')
+    src=Path(sys.argv[1]).resolve()
+    if not src.is_file():raise SystemExit('missing audit JSONL')
+    result,markdown=analyze(src)
+    (src.parent/'summary.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+    (src.parent/'review.md').write_text(markdown,encoding='utf-8')
+    print(json.dumps({k:result[k] for k in ('games_started','games_completed','games_full_six_model','games_full_five_model_script_baseline','games_mixed_or_failed','nominal_total_estimated_usd')},ensure_ascii=False))
+    print('Review:',src.parent/'review.md')
+if __name__=='__main__':main()

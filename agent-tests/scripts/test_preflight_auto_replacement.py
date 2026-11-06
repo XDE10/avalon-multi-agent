@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Mock protocol-regression test: rejected/empty default models must be replaced
+before the real game JVM, never silently substituted within a round.
+No external APIs and no real credentials are used.
+"""
+import json, os, subprocess, tempfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+RUNTIME=ROOT/'runtime'
+RUNTIME.mkdir(parents=True,exist_ok=True)
+seen=[]
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        req=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
+        model=req['model']; seen.append(model)
+        if model == 'gpt-6-luna':
+            status=400; resp={'error':{'type':'invalid_request','code':'unsupported_model'}}
+        elif model=='mimo-v2.6-flash-free':
+            status=200; resp={'choices':[]}
+        else:
+            status=200
+            txt='OK' if '只回复 OK' in str(req) else '我认为应该根据已经发生的公投和任务重新审查提名。'
+            if 'responses' in self.path:
+                resp={'output':[{'type':'message','content':[{'type':'output_text','text':txt}]}]}
+            elif 'messages' in self.path:
+                resp={'content':[{'type':'text','text':txt}]}
+            else:
+                resp={'choices':[{'message':{'content':txt}}]}
+        data=json.dumps(resp).encode()
+        self.send_response(status);self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+    def log_message(self,*a):pass
+class Server(ThreadingHTTPServer):daemon_threads=True
+srv=Server(('127.0.0.1',0),Handler)
+threading.Thread(target=srv.serve_forever,daemon=True).start()
+try:
+    with tempfile.TemporaryDirectory(dir=str(RUNTIME)) as temp:
+        url='http://127.0.0.1:'+str(srv.server_port)
+        outfile=Path(temp)/'effective_models.env'
+        audit=Path(temp)/'events.jsonl'
+        env={**os.environ,
+             'AVALON_PROVIDER':'opencode_go', 'OPENCODE_GO_API_KEY':'mock-key-only',
+             'OPENCODE_GO_CHAT_ENDPOINT':url+'/chat/completions',
+             'OPENCODE_GO_MESSAGES_ENDPOINT':url+'/messages',
+             'OPENCODE_GO_RESPONSES_ENDPOINT':url+'/responses',
+             'AVALON_ALLOW_TEST_ENDPOINT':'1','AVALON_AUDIT_FILE':str(audit),
+             'AVALON_AUDIT_PRIVATE_PROMPTS':'0','AVALON_AI_TIMEOUT_SECONDS':'5',
+             'AVALON_EFFECTIVE_MODELS_FILE':str(outfile)}
+        for index in range(1,7):env.pop('AVALON_SEAT_'+str(index)+'_MODEL',None)
+        probe=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=str(ROOT),env=env,capture_output=True,text=True,timeout=30)
+        assert probe.returncode==0,(probe.stdout,probe.stderr)
+        mapping=dict(line.strip().split('=',1) for line in outfile.read_text().splitlines())
+        assert len(mapping)==6 and len(set(mapping.values()))==5,mapping
+        assert mapping['AVALON_SEAT_2_MODEL']==mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
+        assert mapping['AVALON_SEAT_1_MODEL']=='gpt-5.4-nano',mapping
+        assert mapping['AVALON_SEAT_4_MODEL']=='mimo-v2.6-flash',mapping
+        assert mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
+        assert 'gpt-6-luna' in seen and 'mimo-v2.6-flash-free' in seen and 'gpt-5.4-nano' in seen,seen
+        # Crucial: the separate JVM (real runner) receives the chosen models.
+        env.update(mapping);env['AVALON_REAL_GAMES']='1'
+        env['AVALON_AI_MAX_CALLS_PER_AGENT']='80'
+        game=subprocess.run(['java','-cp','bin','avalon.RealTenGames'],cwd=str(ROOT),env=env,capture_output=True,text=True,timeout=90)
+        assert game.returncode==0,(game.stdout,game.stderr)
+        events=[json.loads(row) for row in audit.read_text().splitlines()]
+        rows=[e for e in events if e.get('kind')=='model_call' and e.get('game')==1]
+        actual={e['seat']:e['model'] for e in rows}
+        assert len(actual)==6 and len(set(actual.values()))==5,actual
+        assert actual[1]=='gpt-5.4-nano' and actual[4]=='mimo-v2.6-flash' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
+        print('PASS: two default-model failures auto-switched; DeepSeek is shared by seats 2/6; separate game JVM used verified assignments')
+finally:srv.shutdown()

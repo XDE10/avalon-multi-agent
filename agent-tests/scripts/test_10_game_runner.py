@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Local mock E2E check for ten-game runner; NEVER counts as real API games."""
+import json,os,re,subprocess,tempfile,threading
+from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path
+from analyze_10_games import analyze
+ROOT=Path(__file__).resolve().parents[1]
+RUNTIME=ROOT/'runtime'
+RUNTIME.mkdir(parents=True,exist_ok=True)
+class Mock(BaseHTTPRequestHandler):
+    def do_POST(self):
+        try:
+            req=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
+            assert self.headers.get('Authorization')=='Bearer fake-mock-only'
+            assert self.headers.get('x-opencode-session','').startswith('ses_')
+            assert self.headers.get('User-Agent')=='avalon-singleplayer/1.0'
+            prompt=req['input'] if self.path.endswith('/responses') else req['messages'][-1]['content']
+            if '只回复 OK' in prompt:out='OK'
+            elif '"team"' in prompt and '恰好' in prompt:
+                size=int(re.search(r'恰好\s*(\d+)\s*位',prompt).group(1))
+                out=json.dumps({'team':list(range(1,size+1))})
+            elif '只输出' in prompt and '"approve"' in prompt:out='{"approve":true}'
+            elif '只输出' in prompt and '"fail"' in prompt:out='{"fail":true}'
+            elif '只输出' in prompt and '"target"' in prompt:
+                m=re.search(r'合法席位\s*\[([\d, ]+)\]',prompt)
+                out=json.dumps({'target':int(m.group(1).split(',')[0])}) if m else '{"target":2}'
+            else:out='我认为这轮公开讨论需要认真核对队伍名单，不能简单依赖某一次投票就断定一个人的阵营。'
+            if '/responses' in self.path:
+                result={'output':[{'type':'message','content':[{'type':'output_text','text':out}]}], 'usage':{'input_tokens':300,'output_tokens':70}}
+            elif '/messages' in self.path:
+                result={'content':[{'type':'text','text':out}], 'usage':{'input_tokens':300,'output_tokens':70}}
+            else:
+                result={'choices':[{'message':{'content':out}}], 'usage':{'prompt_tokens':300,'completion_tokens':70}}
+            data=json.dumps(result,ensure_ascii=False).encode()
+            self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+        except Exception as e:
+            print('mock error:',e)
+            self.send_response(400);self.end_headers()
+    def log_message(self,*args):pass
+class ConcurrentMockServer(ThreadingHTTPServer):
+    request_queue_size=128
+    daemon_threads=True
+srv=ConcurrentMockServer(('127.0.0.1',0),Mock)
+threading.Thread(target=srv.serve_forever,daemon=True).start()
+try:
+    evidence=os.getenv('AVALON_MOCK_EVIDENCE_DIR')
+    if evidence:Path(evidence).mkdir(parents=True,exist_ok=True)
+    ctx=nullcontext(str(Path(evidence).resolve())) if evidence else tempfile.TemporaryDirectory(prefix='avalon_mock_10_',dir=str(RUNTIME))
+    with ctx as tmp:
+        base=f'http://127.0.0.1:{srv.server_port}'
+        env={**os.environ,'AVALON_PROVIDER':'opencode_go','OPENCODE_GO_API_KEY':'fake-mock-only','OPENCODE_GO_CHAT_ENDPOINT':base+'/chat','OPENCODE_GO_MESSAGES_ENDPOINT':base+'/messages','OPENCODE_GO_RESPONSES_ENDPOINT':base+'/responses',
+             'AVALON_REAL_GAMES':'10','AVALON_AI_TIMEOUT_SECONDS':'5','AVALON_AI_MAX_CALLS_PER_AGENT':'80',
+             'AVALON_AUDIT_FILE':tmp+'/events.jsonl','AVALON_AUDIT_PRIVATE_PROMPTS':'0', 'AVALON_ALLOW_TEST_ENDPOINT':'1'}
+        a=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=30)
+        if a.returncode:raise AssertionError(f'preflight failed: {a.stdout} {a.stderr}')
+        b=subprocess.run(['java','-cp','bin','avalon.RealTenGames'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=150)
+        print(b.stdout)
+        if b.returncode:raise AssertionError(f'games failed: {b.stderr}')
+        stats,review=analyze(Path(tmp+'/events.jsonl'))
+        assert stats['games_completed']==10,stats
+        assert stats['games_full_six_model']==0,stats
+        assert stats['games_all_mock_success']>=8,stats
+        assert len(stats['model_stats'])==5,stats
+        # Every seat-1 response must originate from the sixth model, not the old Java script.
+        events=[json.loads(line) for line in Path(tmp+'/events.jsonl').read_text(encoding='utf-8').splitlines()]
+        for number in range(1,11):
+            rows=[e for e in events if e.get('game')==number]
+            calls=[e for e in rows if e.get('kind')=='model_call']
+            assert {e['seat'] for e in calls}==set(range(1,7)),(number,{e['seat'] for e in calls})
+            assert len({e['model'] for e in calls})==5,number
+            seats={e['seat']:e['model'] for e in calls}
+            assert seats[2]==seats[6]=='deepseek-v4.1-flash',seats
+            assert any(e['model']=='gpt-6-luna' and e['seat']==1 for e in calls),number
+            assert any(e.get('kind')=='game_start' and e.get('seat_1_mode')=='model' for e in rows),number
+            earlier_ai_speech=0
+            first_seat1_speech=False
+            for e in rows:
+                if e.get('kind')!='game_action': continue
+                for m in e.get('new_messages',[]):
+                    if m.get('seat')!=1:earlier_ai_speech+=1
+                    elif not first_seat1_speech:
+                        assert earlier_ai_speech>=2,('seat one spoke before other agents',number)
+                        first_seat1_speech=True
+            assert first_seat1_speech,number
+        print(f'PASS: 10 six-agent mock-API games completed (two DeepSeek), {stats["games_all_mock_success"]} had no fallbacks; zero falsely classified as real live games')
+finally:srv.shutdown()

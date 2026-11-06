@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""R12.1 offline contract tests: deadline, per-HTTP usage, 429/502 retries, dedup."""
+import json
+import os
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from analyze_10_games import analyze
+
+ROOT=Path(__file__).resolve().parents[1]
+RUNTIME=ROOT/'runtime'
+RUNTIME.mkdir(parents=True,exist_ok=True)
+current={'scenario':'usage','requests':0}
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        current['requests']+=1
+        idx=current['requests']
+        scenario=current['scenario']
+        body=self.rfile.read(int(self.headers.get('Content-Length','0')))
+        assert b'dummy_key' not in body
+        if scenario=='deadline':time.sleep(0.85)
+        if scenario=='slow_recover' and idx<=2:time.sleep(0.80)
+        if scenario=='timeout_timeout_recover' and idx==1:time.sleep(5.35)
+        if scenario=='timeout_timeout_recover' and idx==2:time.sleep(11.35)
+        if scenario=='invalid_vote':
+            status=200;content='{"approve":"maybe"}'
+        elif scenario in ('usage','slow_recover','timeout_timeout_recover') and idx<=2:
+            status=502;content=''
+        elif scenario=='empty' and idx==1:
+            status=200;content=''
+        elif scenario=='deadline':
+            status=502;content=''
+        elif scenario=='429' and idx==1:
+            status=429;content=''
+        elif scenario in ('cost_stop','http_cap'):
+            status=502;content=''
+        else:
+            status=200;content='{"approve":true}'
+        usage={'prompt_tokens':idx*10,'completion_tokens':idx*20}
+        if status==200:
+            obj={'choices':[{'message':{'content':content}}],'usage':usage}
+        else:
+            obj={'error':{'code':'mock_failure','type':'test_only'},'usage':usage}
+        payload=json.dumps(obj).encode()
+        try:
+            self.send_response(status)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError,ConnectionResetError):pass
+    def log_message(self,*_):pass
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=True
+    request_queue_size=128
+
+server=Server(('127.0.0.1',0),Handler)
+thread=threading.Thread(target=server.serve_forever,daemon=True)
+thread.start()
+try:
+    with tempfile.TemporaryDirectory(prefix='r121_',dir=str(RUNTIME)) as td:
+        tmp=Path(td)
+        expected={
+            'usage':(3,60,120,'success'),
+            'http_cap':(1,10,20,'global_test_http_budget_exhausted'),
+            'slow_recover':(3,60,120,'success'),
+            'timeout_timeout_recover':(3,30,60,'success'),
+            'empty':(2,30,60,'success'),
+            '429':(2,30,60,'success'),
+            'invalid_vote':(3,60,120,'invalid_schema_or_content'),
+        }
+        for case in ('usage','http_cap','slow_recover','timeout_timeout_recover','empty','429','deadline','invalid_vote','cost_stop'):
+            current.update(scenario=case,requests=0)
+            audit=tmp/(case+'.jsonl')
+            env=os.environ.copy()
+            env.update(AVALON_PROVIDER='opencode_go',OPENCODE_GO_API_KEY='dummy_key_for_localhost',
+                       OPENCODE_GO_CHAT_ENDPOINT='http://127.0.0.1:%d/chat/completions'%server.server_address[1],
+                       AVALON_SEAT_2_MODEL='deepseek-v4.1-flash',AVALON_AUDIT_FILE=str(audit),
+                       AVALON_AI_DECISION_TIMEOUT_SECONDS='10',AVALON_AI_TIMEOUT_SECONDS='5')
+            env.pop('AVALON_REAL_AUDIT_MAX_TOTAL_CALLS',None)
+            env.pop('AVALON_AUDIT_COST_STOP_USD',None)
+            if case=='cost_stop':env['AVALON_AUDIT_COST_STOP_USD']='0.0000001'
+            if case=='http_cap':env['AVALON_REAL_AUDIT_MAX_TOTAL_CALLS']='1'
+            budget=2300 if case=='deadline' else (20000 if case=='timeout_timeout_recover' else 10000)
+            if case=='timeout_timeout_recover':env['AVALON_AI_TIMEOUT_SECONDS']='5'
+            result=subprocess.run(['java','-cp',str(ROOT/'bin'),'avalon.R121GatewayHarness',
+                                   'invalid_vote' if case=='invalid_vote' else 'usage',str(budget)],
+                                  cwd=str(ROOT),env=env,capture_output=True,text=True,timeout=25)
+            assert result.returncode==0,(case,result.stderr)
+            rows=[json.loads(x) for x in audit.read_text().splitlines() if x.strip()]
+            calls=[x for x in rows if x.get('kind')=='model_call']
+            assert len(calls)==1,(case,rows)
+            call=calls[0]
+            if case in expected:
+                n,ins,outs,outcome=expected[case]
+                assert call['outcome']==outcome,(case,call['outcome'])
+                assert call['physical_http_requests']==n,(case,call['physical_http_requests'])
+                assert call['usage']['input_tokens']==ins and call['usage']['output_tokens']==outs,(case,call['usage'])
+                assert call['usage']['usage_missing_attempts']==(2 if case=='timeout_timeout_recover' else 0),case
+                assert len(call['attempts'])==n,case
+                assert all('latency_ms' in a for a in call['attempts']),case
+                if case=='timeout_timeout_recover':
+                    assert [a['outcome'] for a in call['attempts'][:2]]==['timeout','timeout'],call['attempts']
+                    assert not any(a['usage_reported'] for a in call['attempts'][:2]),call['attempts']
+                else:assert all(a['usage_reported'] for a in call['attempts']),case
+            elif case=='deadline':
+                ms=int(result.stdout.split('ELAPSED_MS=')[1].strip().splitlines()[0])
+                assert ms<2900,(case,ms)
+                assert call['physical_http_requests']<=2,call
+                assert call['outcome']!='success',call
+            elif case=='cost_stop':
+                assert call['physical_http_requests']==1,call
+                assert call['outcome']=='cost_budget_stop_or_usage_unknown',call
+            if case=='invalid_vote':
+                invalid=[r for r in rows if r.get('kind')=='model_validation_failure']
+                fallbacks=[r for r in rows if r.get('kind')=='agent_fallback']
+                assert len(invalid)==1 and len(fallbacks)==1,(invalid,fallbacks)
+                assert invalid[0]['action_id']==fallbacks[0]['action_id']==call['action_id'],rows
+            print('PASS R12.1',case,'HTTP=',call['physical_http_requests'],
+                  'tokens=',call['usage'].get('input_tokens'),call['usage'].get('output_tokens'),
+                  'outcome=',call['outcome'])
+        # Writer must enforce the same once-per-action invariant, even if a cancelled
+        # CompletableFuture worker logs after the Game coordinator logged fallback.
+        writer_audit=tmp/'writer.jsonl'
+        writer_env=os.environ.copy();writer_env['AVALON_AUDIT_FILE']=str(writer_audit)
+        subprocess.run(['java','-cp',str(ROOT/'bin'),'avalon.R121AuditHarness'],
+                       env=writer_env,check=True,cwd=str(ROOT),timeout=5)
+        writer_rows=[json.loads(x) for x in writer_audit.read_text().splitlines()]
+        assert sum(x['kind']=='agent_fallback' for x in writer_rows)==1,writer_rows
+        assert sum(x['kind']=='model_validation_failure' for x in writer_rows)==1,writer_rows
+        print('PASS R12.1 audit writer exactly one fallback per action_id')
+        # Analyzer backward compatibility + action-id dedup, distinct validation failures.
+        doc=tmp/'analysis.jsonl'
+        events=[{'kind':'game_start','game':1,'seat_1_mode':'script'},
+                {'kind':'model_validation_failure','game':1,'action_id':'v1','seat':2},
+                {'kind':'agent_fallback','game':1,'action_id':'v1','seat':2,'reason':'invalid_json'},
+                {'kind':'agent_fallback','game':1,'action_id':'v1','seat':2,'reason':'invalid_json'},
+                {'kind':'game_end','game':1,'winner':'GOOD'}]
+        doc.write_text('\n'.join(json.dumps(e) for e in events),encoding='utf-8')
+        summary,_=analyze(doc)
+        game=summary['games'][0]
+        assert game['agent_fallback']==1 and game['validation_failure_events']==1 and game['duplicate_fallback_events']==1,game
+        print('PASS R12.1 analyzer action-id dedup')
+finally:
+    server.shutdown();server.server_close()

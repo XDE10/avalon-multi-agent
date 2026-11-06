@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="ivorySphere" cx="38%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#FFFDF7"/>
+      <stop offset="32%" stop-color="#F2E8D2"/>
+      <stop offset="68%" stop-color="#CDBBA0"/>
+      <stop offset="90%" stop-color="#9A886E"/>
+      <stop offset="100%" stop-color="#6E5E48"/>
+    </radialGradient>
+    <radialGradient id="craterLight" cx="65%" cy="68%" r="55%">
+      <stop offset="0%" stop-color="#FAF3E3" stop-opacity="0.7"/>
+      <stop offset="65%" stop-color="#B8A487" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#87755B" stop-opacity="0.8"/>
+    </radialGradient>
+    <filter id="orbDropShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#000000" flood-opacity="0.68"/>
+    </filter>
+  </defs>
+  <g filter="url(#orbDropShadow)">
+    <!-- Pure spherical moon body -->
+    <circle cx="64" cy="62" r="52" fill="url(#ivorySphere)"/>
+    <!-- Organic lunar crater facets inspired by physical Avalon Approve Moon token -->
+    <ellipse cx="46" cy="42" rx="12" ry="9" transform="rotate(-18 46 42)" fill="url(#craterLight)"/>
+    <ellipse cx="76" cy="38" rx="14" ry="10" transform="rotate(22 76 38)" fill="url(#craterLight)"/>
+    <ellipse cx="36" cy="66" rx="11" ry="14" transform="rotate(12 36 66)" fill="url(#craterLight)"/>
+    <ellipse cx="64" cy="64" rx="16" ry="13" transform="rotate(-8 64 64)" fill="url(#craterLight)"/>
+    <ellipse cx="88" cy="66" rx="12" ry="15" transform="rotate(-24 88 66)" fill="url(#craterLight)"/>
+    <ellipse cx="52" cy="88" rx="15" ry="10" transform="rotate(15 52 88)" fill="url(#craterLight)"/>
+    <ellipse cx="78" cy="89" rx="11" ry="9" transform="rotate(-14 78 89)" fill="url(#craterLight)"/>
+    <circle cx="55" cy="27" r="6.5" fill="#FBF5E8" opacity="0.65"/>
+    <circle cx="32" cy="48" r="5.5" fill="#EFE4CC" opacity="0.55"/>
+    <circle cx="93" cy="49" r="6" fill="#C2AF92" opacity="0.55"/>
+    <!-- Subtle inner specular crescent & rim contour -->
+    <path d="M 28 42 A 46 46 0 0 1 88 24 A 48 48 0 0 0 24 68 Z" fill="#FFFFFF" opacity="0.38"/>
+    <circle cx="64" cy="62" r="51.2" fill="none" stroke="#EDE0C8" stroke-width="1.4" opacity="0.65"/>
+  </g>
+</svg>

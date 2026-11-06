@@ -1,0 +1,12 @@
+bin/
+*.class
+.env
+.env.*
+*.log
+private-audits/
+
+# Logs and private audits (may contain role-private prompts)
+reports/
+logs/
+runtime/
+backups/

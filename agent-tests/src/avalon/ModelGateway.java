@@ -1,0 +1,477 @@
+package avalon;
+
+import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+
+/** Five independent roommates + one model-driven human stand-in. No secret is written to a file. */
+final class ModelGateway {
+    enum ApiFamily { CHAT_COMPLETIONS, ANTHROPIC_MESSAGES, OPENAI_RESPONSES }
+    private static final HttpClient HTTP=HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(8))
+        .build();
+    static final String GO_CHAT="https://opencode.ai/inference/go/openai/v1/chat/completions";
+    static final String GO_MESSAGES="https://opencode.ai/inference/go/anthropic/v1/messages";
+    static final String GO_RESPONSES="https://opencode.ai/inference/go/openai/v1/responses";
+    private static final AtomicInteger GLOBAL_HTTP_REQUESTS=new AtomicInteger();
+    // One monotonic, end-to-end deadline per logical action; never reset for retries.
+    private static final ThreadLocal<Long> ACTION_DEADLINE=new ThreadLocal<>();
+    private static final Object COST_LOCK=new Object();
+    private static double observedCostUsd=0.0;
+    private static boolean costUsageIncomplete=false;
+    private static boolean costWarned=false;
+    static long decisionBudgetMillis(){
+        String raw=System.getenv("AVALON_AI_DECISION_TIMEOUT_SECONDS");
+        if(raw==null||raw.isBlank())raw=System.getenv().getOrDefault("AVALON_AI_FUTURE_TIMEOUT_SECONDS","110");
+        return boundedInt(raw,110,10,240)*1000L;
+    }
+    static long remainingMillis(long deadlineNanos){
+        return Math.max(0L,java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadlineNanos-System.nanoTime()));
+    }
+    static <T> T withinDeadline(long deadlineNanos,java.util.function.Supplier<T> action){
+        Long previous=ACTION_DEADLINE.get();ACTION_DEADLINE.set(deadlineNanos);
+        try{return action.get();}
+        finally{if(previous==null)ACTION_DEADLINE.remove();else ACTION_DEADLINE.set(previous);}
+    }
+    private static double envUsd(String key){
+        try{return Math.max(0,Double.parseDouble(System.getenv().getOrDefault(key,"0")));}
+        catch(Exception e){return 0;}
+    }
+    private static double[] rates(String model){
+        return switch(model){
+            case "gpt-6-luna","claude-haiku-5-5" -> new double[]{0.10,0.50};
+            case "deepseek-v4.1-flash","minimax-m3" -> new double[]{0.30,1.20};
+            case "glm-5.3-flash" -> new double[]{0.15,0.50};
+            case "mimo-v2.6-flash" -> new double[]{0.14,0.28};
+            case "mimo-v2.6-flash-free","beam-free" -> new double[]{0.0,0.0};
+            default -> null;
+        };
+    }
+    private static boolean costStopReached(){
+        double threshold=envUsd("AVALON_AUDIT_COST_STOP_USD");
+        synchronized(COST_LOCK){return threshold>0 && (costUsageIncomplete || observedCostUsd>=threshold);}
+    }
+    private static void accountAttempt(String model,Attempt attempt){
+        double[] price=rates(model);
+        boolean warn=false;
+        double amount;
+        synchronized(COST_LOCK){
+            if(!attempt.usageKnown || price==null){costUsageIncomplete=true;}
+            else observedCostUsd+=(attempt.inTokens*price[0]+attempt.outTokens*price[1])/1_000_000.0;
+            amount=observedCostUsd;
+            double warning=envUsd("AVALON_AUDIT_COST_WARN_USD");
+            if(warning>0 && amount>=warning && !costWarned){costWarned=true;warn=true;}
+        }
+        if(warn)AuditLog.record(Map.of("kind","cost_budget_warning","model",model,
+            "estimated_cost_lower_bound_usd",amount,"threshold_usd",envUsd("AVALON_AUDIT_COST_WARN_USD"),
+            "message","Nominal estimate based only on provider-reported usage; actual billing may differ"));
+    }
+
+    private static final Pattern THINK_CLOSED=Pattern.compile("(?is)<think>.*?</think>");
+    private static final Pattern ACTION_JSON_KEY=Pattern.compile("\"(?:team|approve|fail|target)\"\\s*:");
+
+    final int seat;
+    final String model;
+    final String key;
+    final String endpoint;
+    final boolean go;
+    final boolean preflightMode;
+    final ApiFamily family;
+    private volatile ApiFamily preferredFamily;
+    volatile String lastOutcome="not_called";
+    private final String session="ses_"+UUID.randomUUID().toString().replace("-","");
+    private final AtomicInteger calls=new AtomicInteger();
+    private final int maxCalls;
+    private final int timeout;
+
+    static String defaultModel(int seat){
+        return switch(seat){
+            case 1 -> "gpt-6-luna";
+            case 2 -> "deepseek-v4.1-flash";
+            case 3 -> "glm-5.3-flash";
+            case 4 -> "mimo-v2.6-flash-free";
+            case 5 -> "minimax-m3";
+            case 6 -> "deepseek-v4.1-flash";
+            default -> throw new IllegalArgumentException("Only seats 1..6 are supported");
+        };
+    }
+    static ApiFamily family(String model){
+        if(model.startsWith("gpt-") || model.startsWith("grok-"))return ApiFamily.OPENAI_RESPONSES;
+        if(model.startsWith("claude-") || model.startsWith("qwen") || model.equals("minimax-m3"))
+            return ApiFamily.ANTHROPIC_MESSAGES;
+        return ApiFamily.CHAT_COMPLETIONS;
+    }
+    static int boundedInt(String raw,int fallback,int min,int max){
+        try{return Math.max(min,Math.min(max,Integer.parseInt(raw.trim())));}catch(Exception ignored){return fallback;}
+    }
+    static int configuredTimeoutSeconds(){
+        return boundedInt(System.getenv().getOrDefault("AVALON_AI_TIMEOUT_SECONDS","22"),22,5,60);
+    }
+    ModelGateway(int seat){this(seat,null);}
+    ModelGateway(int seat,String preflightCandidate){
+        this.seat=seat;
+        this.preflightMode=preflightCandidate!=null;
+        go="opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER","glm").trim());
+        if(go){
+            key=System.getenv().getOrDefault("OPENCODE_GO_API_KEY","");
+            model=preflightCandidate==null?System.getenv().getOrDefault("AVALON_SEAT_"+seat+"_MODEL",defaultModel(seat)):preflightCandidate;
+            family=family(model);
+            endpoint=goEndpoint(family);
+        }else{
+            key=System.getenv().getOrDefault("GLM_API_KEY","");
+            model=System.getenv().getOrDefault("GLM_MODEL","glm-4-flash");
+            family=ApiFamily.CHAT_COMPLETIONS;
+            endpoint=System.getenv().getOrDefault("GLM_ENDPOINT","https://open.bigmodel.cn/api/paas/v4/chat/completions");
+        }
+        preferredFamily=family;
+        maxCalls=boundedInt(System.getenv().getOrDefault("AVALON_AI_MAX_CALLS_PER_AGENT","80"),80,1,600);
+        int baseTimeout=configuredTimeoutSeconds();
+        // Give slower flash/reasoning endpoints (like MiMo and DeepSeek) extra headroom in live games
+        if(!preflightMode && baseTimeout>=15 && (model.startsWith("mimo-") || model.startsWith("deepseek-"))){
+            timeout=Math.min(45,baseTimeout+5);
+        }else{
+            timeout=baseTimeout;
+        }
+    }
+    private static String goEndpoint(ApiFamily f){
+        return switch(f){
+            case CHAT_COMPLETIONS -> System.getenv().getOrDefault("OPENCODE_GO_CHAT_ENDPOINT",GO_CHAT);
+            case ANTHROPIC_MESSAGES -> System.getenv().getOrDefault("OPENCODE_GO_MESSAGES_ENDPOINT",GO_MESSAGES);
+            case OPENAI_RESPONSES -> System.getenv().getOrDefault("OPENCODE_GO_RESPONSES_ENDPOINT",GO_RESPONSES);
+        };
+    }
+    boolean enabled(){return !key.isBlank();}
+    boolean officialEndpoint(){return official(endpoint);}
+    static boolean official(String url){
+        try{URI uri=URI.create(url);return "https".equalsIgnoreCase(uri.getScheme()) && "opencode.ai".equalsIgnoreCase(uri.getHost());}
+        catch(Exception ignored){return false;}
+    }
+    private static final class Attempt {
+        ApiFamily route;
+        String url;
+        String outcome="error";
+        int status=0;
+        String text;
+        String errorCode="";
+        String errorType="";
+        String exceptionType="";
+        Map<String,Object> usage=new LinkedHashMap<>();
+        long latencyMs;
+        boolean sent=false;
+        boolean usageKnown=false;
+        long inTokens=0;
+        long outTokens=0;
+        Map<String,Object> details(){
+            Map<String,Object> m=new LinkedHashMap<>();
+            m.put("route",route.name());m.put("http_status",status);m.put("outcome",outcome);
+            m.put("latency_ms",latencyMs);m.put("request_sent",sent);
+            m.put("usage_reported",usageKnown);m.put("usage",new LinkedHashMap<>(usage));
+            if(usageKnown){m.put("input_tokens",inTokens);m.put("output_tokens",outTokens);}
+            if(!errorCode.isBlank())m.put("error_code",errorCode);
+            if(!errorType.isBlank())m.put("error_type",errorType);
+            if(!exceptionType.isBlank())m.put("exception_class",exceptionType);
+            return m;
+        }
+    }
+    private static Long tokenValue(Map<String,Object> usage,String main,String alt){
+        Object n=usage.containsKey(main)?usage.get(main):usage.get(alt);
+        if(n instanceof Number v)return Math.max(0L,v.longValue());
+        return null;
+    }
+    private static void readUsage(Attempt a,Object raw){
+        if(!(raw instanceof Map<?,?> m))return;
+        for(var e:m.entrySet())if(e.getKey() instanceof String k)a.usage.put(k,e.getValue());
+        Long in=tokenValue(a.usage,"input_tokens","prompt_tokens");
+        Long out=tokenValue(a.usage,"output_tokens","completion_tokens");
+        if(in!=null && out!=null){a.usageKnown=true;a.inTokens=in;a.outTokens=out;}
+    }
+    private static String shortSafe(Object value){
+        if(!(value instanceof String text))return "";
+        return text.matches("[A-Za-z0-9._:/-]{1,80}")?text:"";
+    }
+    private static String cleanModelText(String raw,String fallbackReasoning,boolean expectActionJson){
+        String text=raw==null?"":raw.strip();
+        if(!text.isEmpty()){
+            String withoutThink=THINK_CLOSED.matcher(text).replaceAll(" ").strip();
+            int unclosed=withoutThink.toLowerCase(Locale.ROOT).indexOf("<think>");
+            if(unclosed>=0){
+                String before=withoutThink.substring(0,unclosed).strip();
+                String after=withoutThink.substring(unclosed+7).strip();
+                if(expectActionJson && ACTION_JSON_KEY.matcher(after).find()){
+                    Map<?,?> extracted=Json.extractObject(after);
+                    if(extracted!=null)withoutThink=Json.stringify(extracted);
+                    else withoutThink=before;
+                }else{
+                    withoutThink=before;
+                }
+            }
+            if(!withoutThink.isBlank())return withoutThink;
+        }
+        // Only for structured JSON action calls (NEVER for public speech): if content was empty
+        // because a reasoning model placed its final {"approve":...}/{"team":...} inside reasoning_content,
+        // extract ONLY the validated JSON action object, never raw reasoning text.
+        if(expectActionJson && fallbackReasoning!=null && !fallbackReasoning.isBlank()
+            && ACTION_JSON_KEY.matcher(fallbackReasoning).find()){
+            Map<?,?> extracted=Json.extractObject(fallbackReasoning);
+            if(extracted!=null && (extracted.containsKey("team")||extracted.containsKey("approve")
+                ||extracted.containsKey("fail")||extracted.containsKey("target"))){
+                return Json.stringify(extracted);
+            }
+        }
+        return "";
+    }
+    private Attempt request(ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos){
+        Attempt a=new Attempt();a.route=route;a.url=go?goEndpoint(route):endpoint;
+        long attemptStarted=System.nanoTime();
+        boolean expectActionJson=ACTION_JSON_KEY.matcher(user).find() || system.contains("合法 JSON 对象");
+        try{
+            long timeLeft=remainingMillis(deadlineNanos);
+            if(timeLeft<1000){a.outcome="deadline_exhausted";return a;}
+            if(costStopReached()){a.outcome="cost_budget_stop_or_usage_unknown";return a;}
+            int effectiveMaxTokens=go?Math.max(maxTokens,route==ApiFamily.OPENAI_RESPONSES?512:384):maxTokens;
+            final String payload;
+            if(route==ApiFamily.ANTHROPIC_MESSAGES){
+                payload=Json.stringify(Map.of("model",model,"system",system,
+                    "messages",List.of(Map.of("role","user","content",user)),"max_tokens",effectiveMaxTokens));
+            }else if(route==ApiFamily.OPENAI_RESPONSES){
+                payload=Json.stringify(Map.of("model",model,"instructions",system,"input",user,
+                    "max_output_tokens",effectiveMaxTokens));
+            }else{
+                payload=Json.stringify(Map.of("model",model,"messages",List.of(Map.of("role","system","content",system),
+                    " role".trim().isEmpty()?Map.of():Map.of("role","user","content",user)),"temperature",temperature,"max_tokens",effectiveMaxTokens));
+            }
+            HttpRequest.Builder builder=HttpRequest.newBuilder(URI.create(a.url))
+                .header("Authorization","Bearer "+key)
+                .header("Content-Type","application/json")
+                .timeout(Duration.ofMillis(Math.max(200L,
+                    Math.min(requestTimeoutSec*1000L,remainingMillis(deadlineNanos)-350L))))
+                .POST(HttpRequest.BodyPublishers.ofString(payload));
+            if(go)builder.header("User-Agent","avalon-singleplayer/1.0").header("x-opencode-session",session);
+            if(route==ApiFamily.ANTHROPIC_MESSAGES)builder.header("anthropic-version","2023-06-01");
+            // Bound physical HTTP calls, not just the number of logical decisions.
+            String limit=System.getenv("AVALON_REAL_AUDIT_MAX_TOTAL_CALLS");
+            if(Thread.currentThread().isInterrupted()){a.outcome="interrupted";return a;}
+            if(limit!=null && GLOBAL_HTTP_REQUESTS.incrementAndGet()>boundedInt(limit,1500,1,10000)){
+                a.outcome="global_test_http_budget_exhausted";return a;
+            }
+            a.sent=true;
+            HttpResponse<String> response=HTTP.send(builder.build(),HttpResponse.BodyHandlers.ofString());
+            a.status=response.statusCode();
+            Object parsed;
+            try{parsed=Json.parse(response.body());}
+            catch(Exception e){a.outcome=a.status==200?"invalid_json_response":"http_"+a.status;return a;}
+            if(!(parsed instanceof Map<?,?> data)){
+                a.outcome=a.status==200?"unrecognized_response":"http_"+a.status;return a;
+            }
+            if(data.get("error") instanceof Map<?,?> err){
+                a.errorCode=shortSafe(err.get("code"));a.errorType=shortSafe(err.get("type"));
+                if(data.get("usage")==null)readUsage(a,err.get("usage"));
+            }
+            readUsage(a,data.get("usage"));
+            // Provider errors may also expose billable tokens. Read before early return.
+            if(a.status!=200){a.outcome="http_"+a.status;return a;}
+            if(data.get("opencode") instanceof Map<?,?> opencode){
+                for(var e:opencode.entrySet())if(e.getKey() instanceof String k &&
+                    ("allowance".equals(k)||"cost".equals(k)))a.usage.put("opencode_"+k,e.getValue());
+            }
+            StringBuilder text=new StringBuilder();
+            StringBuilder reasoningFallback=new StringBuilder();
+            if(route==ApiFamily.ANTHROPIC_MESSAGES){
+                Object contents=data.get("content");
+                if(contents instanceof String s)text.append(s);
+                if(contents instanceof List<?> list)for(Object item:list){
+                    if(item instanceof Map<?,?> block){
+                        if("text".equals(block.get("type")) && block.get("text") instanceof String s)text.append(s);
+                        else if("thinking".equals(block.get("type")) && block.get("thinking") instanceof String s)reasoningFallback.append(s);
+                    }else if(item instanceof String s)text.append(s);
+                }
+            }else if(route==ApiFamily.OPENAI_RESPONSES){
+                if(data.get("output_text") instanceof String s)text.append(s);
+                if(text.isEmpty() && data.get("output") instanceof List<?> outs)for(Object item:outs){
+                    if(item instanceof Map<?,?> block){
+                        if(block.get("text") instanceof String s && ("output_text".equals(block.get("type"))||"text".equals(block.get("type"))))text.append(s);
+                        if(block.get("content") instanceof List<?> parts)
+                            for(Object part:parts)if(part instanceof Map<?,?> p &&
+                                ("output_text".equals(p.get("type"))||"text".equals(p.get("type")))
+                                && p.get("text") instanceof String s)text.append(s);
+                    }
+                }
+            }else{
+                Object choices=data.get("choices");
+                if(choices instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map<?,?> choice){
+                    if(choice.get("message") instanceof Map<?,?> message){
+                        Object content=message.get("content");
+                        if(content instanceof String s)text.append(s);
+                        if(content instanceof List<?> parts)for(Object part:parts)
+                            if(part instanceof Map<?,?> segment && ("text".equals(segment.get("type"))||"output_text".equals(segment.get("type"))) &&
+                                segment.get("text") instanceof String s)text.append(s);
+                        if(message.get("reasoning_content") instanceof String rc)reasoningFallback.append(rc);
+                        else if(message.get("reasoning") instanceof String r)reasoningFallback.append(r);
+                    }else if(choice.get("text") instanceof String s){
+                        text.append(s);
+                    }
+                }
+            }
+            a.text=cleanModelText(text.toString(),reasoningFallback.toString(),expectActionJson);
+            a.outcome=a.text.isBlank()?"empty_or_unrecognized_output":"success";
+        }catch(java.net.http.HttpTimeoutException e){a.outcome="timeout";a.exceptionType=e.getClass().getSimpleName();}
+        catch(java.net.UnknownHostException e){a.outcome="dns_failure";a.exceptionType=e.getClass().getSimpleName();}
+        catch(java.io.IOException e){a.outcome="io_error";a.exceptionType=e.getClass().getSimpleName();}
+        catch(InterruptedException e){Thread.currentThread().interrupt();a.outcome="interrupted";a.exceptionType=e.getClass().getSimpleName();}
+        catch(Exception e){a.outcome="parse_or_protocol_error";a.exceptionType=e.getClass().getSimpleName();}
+        finally{a.latencyMs=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-attemptStarted);}
+        return a;
+    }
+
+    private static boolean isRetryableOutcome(String outcome, boolean preflight){
+        if(outcome==null)return false;
+        // Never retry auth/permission denials or thread interruptions
+        if("http_401".equals(outcome)||"http_403".equals(outcome)||"interrupted".equals(outcome)||"dns_failure".equals(outcome))return false;
+        if(preflight){
+            return "empty_or_unrecognized_output".equals(outcome);
+        }
+        return "empty_or_unrecognized_output".equals(outcome) ||
+               "invalid_schema_or_content".equals(outcome) ||
+               "timeout".equals(outcome) ||
+               "io_error".equals(outcome) ||
+               "invalid_json_response".equals(outcome) ||
+               "unrecognized_response".equals(outcome) ||
+               "parse_or_protocol_error".equals(outcome) ||
+               "http_408".equals(outcome) ||
+               "http_429".equals(outcome) ||
+               "http_500".equals(outcome) ||
+               "http_502".equals(outcome) ||
+               "http_503".equals(outcome) ||
+               "http_504".equals(outcome) ||
+               "http_524".equals(outcome);
+    }
+
+    private static String compactPromptForRetry(String user){
+        if(user==null || user.length()<=4200)return user;
+        String head=user.substring(0,1100);
+        String tail=user.substring(user.length()-2600);
+        return head+"\n...(中间历史已精简以加速响应)...\n"+tail;
+    }
+
+    String complete(String system,String user,double temperature,int maxTokens){
+        return completeValid(system,user,temperature,maxTokens,null,null);
+    }
+
+    String completeValid(String system,String user,double temperature,int maxTokens,
+                         Predicate<String> validator,String retryHint){
+        int call=calls.incrementAndGet();
+        long started=System.nanoTime();
+        String outcome="error";
+        int status=0;
+        String errorClass="";
+        String result=null;
+        Map<String,Object> usage=new LinkedHashMap<>();
+        List<Map<String,Object>> attempts=new ArrayList<>();
+        long inTotal=0,outTotal=0;
+        int knownUsage=0,unknownUsage=0;
+        long deadlineNanos=ACTION_DEADLINE.get()!=null?ACTION_DEADLINE.get()
+            :System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(decisionBudgetMillis());
+        String effectiveRoute=preferredFamily.name();
+        boolean actualOfficial=go?official(goEndpoint(preferredFamily)):official(endpoint);
+        if(!enabled())outcome="not_configured";
+        else if(call>maxCalls)outcome="quota_calls_exhausted";
+        else{
+            ApiFamily currentRoute=preferredFamily;
+            Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos);
+            if("success".equals(latest.outcome) && validator!=null && !validator.test(latest.text)){
+                latest.outcome="invalid_schema_or_content";
+            }
+            if(latest.sent){attempts.add(latest.details());accountAttempt(model,latest);}
+            else{outcome=latest.outcome;}
+
+            int maxAttempts=preflightMode?2:3;
+            while(!"success".equals(latest.outcome) && attempts.size()<maxAttempts &&
+                  latest.sent && !Thread.currentThread().isInterrupted() && remainingMillis(deadlineNanos)>1000){
+                if(go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
+                    ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome))){
+                    currentRoute=ApiFamily.CHAT_COMPLETIONS;
+                    Attempt alt=request(currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos);
+                    if("success".equals(alt.outcome)){
+                        if(validator!=null && !validator.test(alt.text))alt.outcome="invalid_schema_or_content";
+                        else preferredFamily=ApiFamily.CHAT_COMPLETIONS;
+                    }
+                    if(!alt.sent){latest=alt;break;}
+                    attempts.add(alt.details());accountAttempt(model,alt);
+                    latest=alt;
+                    continue;
+                }
+                if(!isRetryableOutcome(latest.outcome,preflightMode))break;
+
+                String prevOutcome=latest.outcome;
+                if("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome)||prevOutcome.startsWith("http_5")||"http_429".equals(prevOutcome)){
+                    try{
+                        long backoff=220L*attempts.size();
+                        if(remainingMillis(deadlineNanos)<=backoff+1000L)break;
+                        Thread.sleep(backoff);
+                    }catch(InterruptedException ie){Thread.currentThread().interrupt();break;}
+                }
+                String retryUser=("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome))
+                    ? compactPromptForRetry(user) : user;
+                if("invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && !retryHint.isBlank()){
+                    retryUser=retryUser+"\n"+retryHint;
+                }else if("empty_or_unrecognized_output".equals(prevOutcome)){
+                    retryUser=retryUser+"\n请务必直接给出简短的最终可见文本或要求的JSON，不要输出思考过程，不要留空。";
+                }else if("timeout".equals(prevOutcome)){
+                    retryUser=retryUser+"\n请直接给出最终简明结果，省略冗长推理。";
+                }
+                int retryTokens="empty_or_unrecognized_output".equals(prevOutcome)
+                    ? Math.max(896,maxTokens*3) : Math.max(512,maxTokens*2);
+                int retryTimeout="timeout".equals(prevOutcome)
+                    ? Math.min(45,timeout+6) : timeout;
+                double retryTemp="invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && retryHint.contains("重复")
+                    ? Math.min(0.92,temperature+0.12) : temperature;
+
+                Attempt retry=request(currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos);
+                if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text)){
+                    retry.outcome="invalid_schema_or_content";
+                }
+                if(!retry.sent){latest=retry;break;}
+                attempts.add(retry.details());accountAttempt(model,retry);
+                latest=retry;
+            }
+            outcome=latest.outcome;status=latest.status;errorClass=latest.exceptionType;
+            if(!"success".equals(outcome) && remainingMillis(deadlineNanos)<=1000L &&
+               isRetryableOutcome(outcome,preflightMode))outcome="deadline_exhausted";
+            result=latest.text;
+            for(Map<String,Object> attempt:attempts){
+                if(Boolean.TRUE.equals(attempt.get("usage_reported"))){
+                    knownUsage++;
+                    inTotal+=((Number)attempt.get("input_tokens")).longValue();
+                    outTotal+=((Number)attempt.get("output_tokens")).longValue();
+                }else unknownUsage++;
+            }
+            usage.put("input_tokens",inTotal);usage.put("output_tokens",outTotal);
+            usage.put("usage_reported_attempts",knownUsage);usage.put("usage_missing_attempts",unknownUsage);
+            effectiveRoute=latest.route.name();actualOfficial=official(latest.url);
+        }
+        LinkedHashMap<String,Object> entry=new LinkedHashMap<>();
+        entry.put("kind","model_call");entry.put("seat",seat);entry.put("model",model);
+        entry.put("family",family.name());entry.put("effective_family",effectiveRoute);
+        entry.put("session",session);entry.put("call_index",call);
+        entry.put("endpoint_official",actualOfficial);
+        entry.put("outcome",outcome);entry.put("http_status",status);entry.put("exception_class",errorClass);
+        entry.put("attempts",attempts);entry.put("physical_http_requests",attempts.size());
+        entry.put("usage_complete",unknownUsage==0 && !attempts.isEmpty());
+        entry.put("end_to_end_budget_ms",decisionBudgetMillis());
+        entry.put("retries",Math.max(0,attempts.size()-1));
+        entry.put("latency_ms",(System.nanoTime()-started)/1_000_000.0);
+        entry.put("system_chars",system.length());entry.put("user_chars",user.length());
+        entry.put("completion_chars",result==null?0:result.length());entry.put("usage",usage);
+        if("1".equals(System.getenv("AVALON_AUDIT_PRIVATE_PROMPTS"))){
+            entry.put("system_prompt",system);entry.put("user_prompt",user);
+            entry.put("raw_completion",result==null?"":result);
+        }
+        lastOutcome=outcome;
+        AuditLog.record(entry);
+        return "success".equals(outcome)?result:null;
+    }
+}
