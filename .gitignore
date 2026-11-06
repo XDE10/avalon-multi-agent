@@ -1,0 +1,34 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+*credentials*.json
+*secrets*.json
+
+# Build products and IDE
+**/bin/
+**/build/
+**/target/
+**/out/
+**/*.class
+**/__pycache__/
+**/*.pyc
+.idea/
+.vscode/
+
+# Keep all personal reports, logs and temporary files inside local D: project
+**/reports/
+**/logs/
+**/runtime/
+**/backups/
+**/evidence/
+**/private-audits/
+**/*.log
+**/*.tmp
+**/*.bak
+*.zip
+.DS_Store
+Thumbs.db
