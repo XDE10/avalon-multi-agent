@@ -40,6 +40,16 @@ public final class GoPreflight {
         if(System.getenv().getOrDefault("OPENCODE_GO_API_KEY", "").isBlank()) {
             System.err.println("FAIL: OPENCODE_GO_API_KEY is not configured in this process");System.exit(2);
         }
+        boolean fallbackRequested="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
+        if(fallbackRequested && System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank()){
+            System.err.println("FAIL: JUFLOW_API_KEY is required when DeepSeek Juflow fallback is enabled.");
+            System.exit(2);
+        }
+        if(fallbackRequested && ModelGateway.costGuardEnabled()
+            && !(ModelGateway.envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && ModelGateway.envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0)){
+            System.err.println("FAIL: configure JUFLOW_INPUT_USD_PER_MILLION and JUFLOW_OUTPUT_USD_PER_MILLION from the Juflow model pricing page before enabling the USD cost stop guard.");
+            System.exit(2);
+        }
         boolean ok=true;
         int first=("script".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_SEAT1_MODE","model"))?2:1);
         HashSet<String> used=new HashSet<>();
@@ -78,6 +88,32 @@ public final class GoPreflight {
                         System.err.printf("FAIL seat %d model %s outcome=usage_unknown_after_success (see private audit JSONL)%n",seat,candidate);
                         ok=false;
                         break;
+                    }
+                    if(seat==2 && gateway.fallbackRequested()){
+                        if(!gateway.fallbackEnabled()){
+                            System.err.println("FAIL: Juflow fallback was requested but its key or endpoint configuration is invalid.");
+                            ok=false;break;
+                        }
+                        String toolProbe=gateway.completeFallbackToolValid(
+                            "你正在执行 API 原生 Tool Calling 能力测试。不要输出普通文本，必须调用指定工具。",
+                            "请调用 propose_team 工具，参数 team 必须为 [1,2]。",
+                            0.0,160,
+                            value->{
+                                Map<?,?> parsed=Json.extractObject(value);
+                                return parsed!=null && GameToolCalling.validArguments(GameToolCalling.PROPOSE,parsed)
+                                    && List.of(1,2).equals(Json.extractSeatList(parsed,"team"));
+                            },
+                            "必须使用原生 propose_team 工具，参数 team=[1,2]。",
+                            GameToolCalling.PROPOSE);
+                        if(toolProbe==null){
+                            System.err.printf("FAIL: Juflow DeepSeek fallback native Tool Calling failed outcome=%s%n",gateway.lastOutcome);
+                            ok=false;break;
+                        }
+                        if(ModelGateway.costGuardEnabled() && !gateway.lastUsageComplete){
+                            System.err.println("FAIL: Juflow fallback tool probe did not report usage; cost-safe preflight refuses live games.");
+                            ok=false;break;
+                        }
+                        System.out.println("OK Juflow DeepSeek fallback (native propose_team Tool Calling and usage verified)");
                     }
                     used.add(candidate);chosen.put(seat,candidate);seatOk=true;
                     System.out.printf("OK seat %d model %s (response and usage received)%n",seat,candidate);
