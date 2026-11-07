@@ -22,6 +22,12 @@ public final class GoPreflight {
             default -> List.of();
         };
     }
+    private static boolean isFreeModel(String model) {
+        return model.endsWith("-free") || model.equals("beam-free");
+    }
+    private static boolean paidFallbackAllowed() {
+        return "1".equals(System.getenv().getOrDefault("AVALON_ALLOW_PAID_MODEL_FALLBACK","0"));
+    }
     static boolean recoverable(String code) {
         return code.equals("http_400") || code.equals("http_404") || code.equals("empty_or_unrecognized_output") ||
                code.equals("invalid_json_response") || code.equals("unrecognized_response") ||
@@ -45,7 +51,12 @@ public final class GoPreflight {
             candidates.add(override!=null&&!override.isBlank()?override:ModelGateway.defaultModel(seat));
             if(override==null || override.isBlank()) candidates.addAll(backup(seat));
             boolean seatOk=false;
+            String primary=candidates.get(0);
             for(String candidate:candidates) {
+                if(!candidate.equals(primary) && !isFreeModel(candidate) && !paidFallbackAllowed()) {
+                    System.err.printf("SKIP seat %d paid fallback %s: set AVALON_ALLOW_PAID_MODEL_FALLBACK=1 to opt in%n",seat,candidate);
+                    continue;
+                }
                 // Explicit exception requested by user: seats #2 and #6 may both
                 // use DeepSeek V4.1 Flash. No other duplicated model is allowed.
                 boolean sharedDeepSeek = seat==6 && candidate.equals("deepseek-v4.1-flash") &&
