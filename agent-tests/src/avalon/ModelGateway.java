@@ -221,8 +221,11 @@ final class ModelGateway {
     boolean fallbackCostRatesConfigured(){return envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0;}
     boolean officialEndpoint(){return official(endpoint);}
     static boolean official(String url){
-        try{URI uri=URI.create(url);return "https".equalsIgnoreCase(uri.getScheme()) && "opencode.ai".equalsIgnoreCase(uri.getHost());}
-        catch(Exception ignored){return false;}
+        try{
+            URI uri=URI.create(url);
+            return "https".equalsIgnoreCase(uri.getScheme())
+                && ("opencode.ai".equalsIgnoreCase(uri.getHost()) || "juflowai.com".equalsIgnoreCase(uri.getHost()));
+        }catch(Exception ignored){return false;}
     }
     private static final class Attempt {
         ApiFamily route;
@@ -572,6 +575,7 @@ final class ModelGateway {
                 currentRoute=ApiFamily.CHAT_COMPLETIONS;
                 usedFallback=true;
                 primaryCircuitOpen=true;
+                primaryFailureOutcome="previous_primary_failure_circuit_open";
             }
             String activeTool=toolName;
             boolean protocolFallback=false;
