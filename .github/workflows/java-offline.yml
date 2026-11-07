@@ -19,6 +19,8 @@ jobs:
         run: bash game/scripts/build.sh
       - name: Build autonomous tester
         run: bash agent-tests/scripts/build.sh
+      - name: Local credential auto-loading contract (no real keys)
+        run: bash scripts/test_env_loading.sh
       - name: Protocol and timeout contracts
         working-directory: agent-tests
         run: python3 scripts/test_r121_contracts.py
