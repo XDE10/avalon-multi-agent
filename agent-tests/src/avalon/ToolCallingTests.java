@@ -79,10 +79,10 @@ public final class ToolCallingTests {
             GameToolCalling.VOTE).success(),"malformed extra call denied");
         check(!GameToolCalling.extract(response(GameToolCalling.VOTE,"{\"approve\":true",ModelGateway.ApiFamily.CHAT_COMPLETIONS),
              ModelGateway.ApiFamily.CHAT_COMPLETIONS,GameToolCalling.VOTE).success(),"malformed JSON denied");
-        check(!GameToolCalling.extract(response(GameToolCalling.VOTE,"{\\"approve\\":true,\\"approve\\":false}",
+        check(!GameToolCalling.extract(response(GameToolCalling.VOTE,"{\"approve\":true,\"approve\":false}",
             ModelGateway.ApiFamily.CHAT_COMPLETIONS),ModelGateway.ApiFamily.CHAT_COMPLETIONS,
             GameToolCalling.VOTE).success(),"duplicate JSON arguments denied");
-        Map<String,Object> wrongType=response(GameToolCalling.VOTE,"{\\"approve\\":true}",ModelGateway.ApiFamily.CHAT_COMPLETIONS);
+        Map<String,Object> wrongType=response(GameToolCalling.VOTE,"{\"approve\":true}",ModelGateway.ApiFamily.CHAT_COMPLETIONS);
         @SuppressWarnings("unchecked") Map<String,Object> typeMessage=(Map<String,Object>)((Map<?,?>)((List<?>)wrongType.get("choices")).get(0)).get("message");
         @SuppressWarnings("unchecked") Map<String,Object> typeCall=(Map<String,Object>)((List<?>)typeMessage.get("tool_calls")).get(0);
         typeCall.put("type","shell");
