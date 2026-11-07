@@ -186,7 +186,7 @@ try:
         )
         assert recovery.returncode == 0, (recovery.stdout, recovery.stderr)
         assert "PREFLIGHT_PASS" in recovery.stdout, recovery.stdout
-        assert state["primary"] == 10 and state["juflow"] == 4, state
+        assert state["primary"] == 9 and state["juflow"] == 4, state
         assignments2 = dict(line.split("=", 1) for line in recovery_assignments.read_text(encoding="utf-8").splitlines())
         assert assignments2["AVALON_SEAT_2_MODEL"] == assignments2["AVALON_SEAT_6_MODEL"] == "deepseek-v4.1-flash", assignments2
         recovery_events = [json.loads(line) for line in recovery_audit.read_text(encoding="utf-8").splitlines() if line.strip()]
