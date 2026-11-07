@@ -54,8 +54,10 @@ def analyze(path:Path):
         'attempts':0,'successes':0,'recovered_via_retry':0,'physical_requests':0,
         'failures':collections.Counter(),'in_tokens':0,'out_tokens':0,'latencies':[],'reported_allowance':[],
         'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter(),
-        'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0
+        'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0,
+        'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0
     })
+    physical_count_mismatches=[]
     for g in sorted(i for i in by_game if i>0):
         ev=by_game[g]
         calls=[e for e in ev if e.get('kind')=='model_call']
@@ -73,6 +75,14 @@ def analyze(path:Path):
         ends=[e for e in ev if e.get('kind')=='game_end']
         failures=[e for e in calls if e.get('outcome')!='success']
         call_http_counts={id(e):physical_request_count(e) for e in calls}
+        for event in calls:
+            rows=sent_attempts(event)
+            recorded=event.get('physical_http_requests')
+            if rows is not None and isinstance(recorded,(int,float)) and int(recorded)!=len(rows):
+                physical_count_mismatches.append({
+                    'game':g,'seat':event.get('seat'),'model':event.get('model'),
+                    'recorded':int(recorded),'derived_from_sent_attempts':len(rows)
+                })
         recovered=[e for e in calls if e.get('outcome')=='success' and call_http_counts[id(e)]>1]
         participants={e['model'] for e in calls if e.get('outcome')=='success'}
         mode=next((e.get('seat_1_mode') for e in ev if e.get('kind')=='game_start'),'script')
@@ -92,7 +102,7 @@ def analyze(path:Path):
         all_mock_success=complete and not official_calls and not failures and not fallbacks and seat_coverage and stable_assignments and participants==required
         texts=[m.get('text','') for e in actions for m in e.get('new_messages',[]) if isinstance(m,dict) and (mode=='model' or m.get('seat')!=1)]
         generic=len({x.strip() for x in texts})/len(texts) if texts else 0
-        known_debugs=[t for t in texts if re.search(r'\\{\\s*\\d+\\s*=|\\[[1-6],\\s*[1-6]\\]|\\btrue\\b|\\bfalse\\b',t)]
+        known_debugs=[t for t in texts if re.search(r'\{\s*\d+\s*=|\[[1-6],\s*[1-6]\]|\btrue\b|\bfalse\b',t)]
         interactive_hits=sum(1 for t in texts if re.search(r'#[1-6]|张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇|队长|上一轮|上轮|提名|票型',t))
         complete_punct=sum(1 for t in texts if t.strip() and t.strip()[-1] in '。！？!?…~”’」』）)')
         guard_blocked=[e for e in calls if e.get('outcome')=='cost_budget_stop_or_usage_unknown']
@@ -196,6 +206,9 @@ def analyze(path:Path):
           'calls':r['attempts'],'success':r['successes'],
           'recovered_via_retry':r['recovered_via_retry'],
           'physical_http_requests':r['physical_requests'],
+          'cost_guard_blocked_calls':r['cost_guard_blocked_calls'],
+          'cost_guard_blocked_without_http':r['cost_guard_blocked_without_http'],
+          'cost_guard_blocked_after_http':r['cost_guard_blocked_after_http'],
           'failures':dict(r['failures']),
           'input_tokens':r['in_tokens'],'output_tokens':r['out_tokens'],
           'usage_reported_attempts':r['usage_reported_attempts'],
@@ -290,6 +303,7 @@ def analyze(path:Path):
       'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models),
       'models_without_reference_rate':unknown_priced_models,
       'physical_requests_with_unknown_usage':total_unknown_usage,
+      'audit_physical_count_mismatches':physical_count_mismatches,
       'games':per_game,
     }
     lines=['# 阿瓦隆：10 局六模型 API 对局独立审查 (R12 引擎)','',
@@ -304,6 +318,8 @@ def analyze(path:Path):
            f'- 非官方模拟端点全部响应成功：{result["games_all_mock_success"]} 局（不是真实在线局）',
            f'- 未认证为真实在线：{result["games_mixed_or_failed"]} 局（包括本地 mock、模型失败或规则回退）',
             f'- 标准费率估算：${cost:.5f}（含预检及正式对局已知 Token；缓存、Go allowance 另计）','',
+            f'- 正式对局 HTTP 请求：{sum(x["physical_http_requests"] for x in per_game)}；费用保护拦截逻辑调用：{sum(x["cost_guard_blocked_calls"] for x in per_game)}（其中无 HTTP：{sum(x["cost_guard_blocked_without_http"] for x in per_game)}）',
+            f'- 审计 HTTP 计数不一致事件：{len(physical_count_mismatches)}',
             '## 预检逐席位诊断','',
             '| 座位 | 模型 | 结果 | HTTP | 错误码 | 错误类型 | 分类提示 | Retry-After | 剩余请求 | 剩余 Token | 用量完整 |',
             '|---:|---|---|---:|---|---|---|---|---|---|---|',
@@ -314,10 +330,10 @@ def analyze(path:Path):
     for g in per_game:
         lines.append(f'| {g["game"]} | {g["seat_1_mode"]} | {"是" if g["completed"] else "否"} | {"是" if g["strict_full_model_game"] else "否"} | {g["model_success"]}/{g["model_calls"]} | {g["model_recovered_by_retry"]} | {g["agent_fallback"]} | {g["ai_lines"]} | {g["distinct_speech_fraction"]:.1%} | {g["complete_sentence_fraction"]:.1%} | {g["winner"] or "—"} |')
     lines+=['','## 按模型调用与费用','',
-      '| 模型 | 成功/逻辑调用 | HTTP 次数 | 重试自愈 | 已知输入 Token | 已知输出 Token | 用量未知 HTTP | 中位时延 (ms) | 已知用量估算 USD | 逻辑错误 |',
-      '|---|---:|---:|---:|---:|---:|---:|---:|---:|---|']
+       '| 模型 | 成功/逻辑调用 | 实际 HTTP | 费用保护拦截 | 无 HTTP 拦截 | 重试自愈 | 已知输入 Token | 已知输出 Token | 用量未知 HTTP | 中位时延 (ms) | 已知用量估算 USD | 逻辑错误 |',
+       '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|']
     for model,row in model_stats.items():
-        lines.append(f'| {model} | {row["success"]}/{row["calls"]} | {row["physical_http_requests"]} | {row["recovered_via_retry"]} | {row["input_tokens"]} | {row["output_tokens"]} | {row["usage_missing_attempts"]} | {row["latency_median_ms"]} | ${row["nominal_estimated_usd"]:.5f} | {row["failures"]} |')
+        lines.append(f'| {model} | {row["success"]}/{row["calls"]} | {row["physical_http_requests"]} | {row["cost_guard_blocked_calls"]} | {row["cost_guard_blocked_without_http"]} | {row["recovered_via_retry"]} | {row["input_tokens"]} | {row["output_tokens"]} | {row["usage_missing_attempts"]} | {row["latency_median_ms"]} | ${row["nominal_estimated_usd"]:.5f} | {row["failures"]} |')
     lines+=['','## 需人工进一步评价的项目','',
       '- 每名室友是否在跨轮次持续维持自身立场与独立人格。',
       '- 是否真正回应上一位发言、辨认对话中实际存在的证据。',
