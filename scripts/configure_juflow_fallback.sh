@@ -3,6 +3,10 @@ set -euo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if ! git -C "$ROOT" check-ignore -q .env; then
+    echo "ERROR: .env is not Git-ignored; refusing to write an API key." >&2
+    exit 3
+fi
 ENV_FILE="$ROOT/.env"
 EXAMPLE="$ROOT/.env.example"
 
@@ -15,7 +19,6 @@ fi
 python3 - "$ENV_FILE" <<'PY'
 from __future__ import annotations
 import getpass
-import os
 import shutil
 import sys
 import tempfile
@@ -79,7 +82,3 @@ print(f"Local backup: {backup}")
 print("The API key was not displayed. The root .env must remain Git-ignored.")
 PY
 
-if ! git -C "$ROOT" check-ignore -q .env; then
-    echo "ERROR: .env is not Git-ignored; refusing to treat setup as safe." >&2
-    exit 3
-fi
