@@ -32,7 +32,8 @@ def analyze(path:Path):
     aggregated=collections.defaultdict(lambda: {
         'attempts':0,'successes':0,'recovered_via_retry':0,'physical_requests':0,
         'failures':collections.Counter(),'in_tokens':0,'out_tokens':0,'latencies':[],'reported_allowance':[],
-        'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter()
+        'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter(),
+        'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0
     })
     for g in sorted(i for i in by_game if i>0):
         ev=by_game[g]
@@ -80,6 +81,11 @@ def analyze(path:Path):
            'actions':len(actions),'model_calls':len(calls),'model_success':len(calls)-len(failures),
            'physical_http_requests':sum(int(c.get('physical_http_requests',1) or 0) for c in calls),
            'model_recovered_by_retry':len(recovered),
+            'native_tool_decisions':sum(bool(e.get('requested_tool')) for e in calls),
+            'native_tool_http_requests':sum(sum(bool(a.get('native_tool_request'))
+                for a in (e.get('attempts') or []) if isinstance(a,dict)) for e in calls),
+            'native_protocol_fallbacks':sum(bool((e.get('usage') or {}).get('native_to_legacy_protocol_fallback'))
+                for e in calls),
            'model_fail':len(failures),'agent_fallback':len(fallbacks),
            'validation_failure_events':len(validation_failures),
            'raw_fallback_events':len(raw_fallbacks),
@@ -94,6 +100,8 @@ def analyze(path:Path):
         for e in calls:
             a=aggregated[e.get('model','unknown')]
             a['attempts']+=1
+            if (e.get('usage') or {}).get('native_to_legacy_protocol_fallback'):
+                a['native_to_legacy_decisions']+=1
             phys=int(e.get('physical_http_requests',1) or 1)
             a['physical_requests']+=phys
             if e.get('outcome')=='success':
@@ -105,6 +113,10 @@ def analyze(path:Path):
                 # R12.1: sum every physical HTTP response, including errors and retries.
                 for attempt in attempt_rows:
                     if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:continue
+                    if attempt.get('native_tool_request'):
+                        a['native_tool_requests']+=1
+                        if str(attempt.get('outcome','')).startswith('tool_'):
+                            a['native_tool_protocol_errors']+=1
                     if attempt.get('outcome')!='success':
                         a['physical_failures'][str(attempt.get('outcome'))]+=1
                     if attempt.get('usage_reported') is True:
@@ -150,6 +162,9 @@ def analyze(path:Path):
           'usage_reported_attempts':r['usage_reported_attempts'],
           'usage_missing_attempts':r['usage_missing_attempts'],
           'physical_failure_outcomes':dict(r['physical_failures']),
+          'native_tool_http_requests':r['native_tool_requests'],
+          'native_tool_protocol_errors':r['native_tool_protocol_errors'],
+          'native_to_legacy_protocol_fallbacks':r['native_to_legacy_decisions'],
           'cost_estimate_complete':r['usage_missing_attempts']==0 and model in RATES,
           'latency_median_ms':round(statistics.median(r['latencies']),1) if r['latencies'] else 0,
           'nominal_estimated_usd':round(estimate,5),
