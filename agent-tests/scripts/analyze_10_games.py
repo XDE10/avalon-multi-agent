@@ -105,7 +105,7 @@ def analyze(path:Path):
         known_debugs=[t for t in texts if re.search(r'\{\s*\d+\s*=|\[[1-6],\s*[1-6]\]|\btrue\b|\bfalse\b',t)]
         interactive_hits=sum(1 for t in texts if re.search(r'#[1-6]|张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇|队长|上一轮|上轮|提名|票型',t))
         complete_punct=sum(1 for t in texts if t.strip() and t.strip()[-1] in '。！？!?…~”’」』）)')
-        guard_blocked=[e for e in calls if e.get('outcome')=='cost_budget_stop_or_usage_unknown']
+        guard_blocked=[e for e in calls if e.get('outcome')=='cost_budget_stop_or_usage_unknown' or e.get('followup_blocked_by_cost_guard') is True]
         guard_blocked_without_http=[e for e in guard_blocked if call_http_counts[id(e)]==0]
         guard_blocked_after_http=[e for e in guard_blocked if call_http_counts[id(e)]>0]
         per_game.append({
@@ -150,7 +150,7 @@ def analyze(path:Path):
                 a['successes']+=1
                 if phys>1:a['recovered_via_retry']+=1
             else:a['failures'][str(e.get('outcome'))]+=1
-            if e.get('outcome')=='cost_budget_stop_or_usage_unknown':
+            if e.get('outcome')=='cost_budget_stop_or_usage_unknown' or e.get('followup_blocked_by_cost_guard') is True:
                 a['cost_guard_blocked_calls']+=1
                 if phys==0:a['cost_guard_blocked_without_http']+=1
                 else:a['cost_guard_blocked_after_http']+=1
