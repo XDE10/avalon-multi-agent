@@ -22,10 +22,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         family = self.path.strip("/")
         assert family in ("responses", "chat", "messages"), family
         scenario = self.server.scenario
-        if scenario == "unsupported_native" and "tools" not in request:
-            legacy = ({"output_text": '{"approve":true}'} if family == "responses"
-                else {"content": [{"type": "text", "text": '{"approve":true}'}]} if family == "messages"
-                else {"choices": [{"message": {"content": '{"approve":true}'}}]})
+        if scenario in ("unsupported_native", "legacy_extra_field", "legacy_bad_type") and "tools" not in request:
+            legacy_payload = ('{"approve":true,"admin":true}' if scenario == "legacy_extra_field"
+                else '{"approve":"true"}' if scenario == "legacy_bad_type" else '{"approve":true}')
+            legacy = ({"output_text": legacy_payload} if family == "responses"
+                else {"content": [{"type": "text", "text": legacy_payload}]} if family == "messages"
+                else {"choices": [{"message": {"content": legacy_payload}}]})
             body = json.dumps(legacy).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -66,7 +68,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             response = {"choices": [{"message":
                 {"tool_calls": [call, call] if scenario == "multiple" else [call]}}]}
         response["usage"] = {"input_tokens": 10, "output_tokens": 5}
-        status = 403 if scenario == "forbidden" else (400 if scenario == "unsupported_native" else 200)
+        status = 403 if scenario == "forbidden" else (400 if scenario in ("unsupported_native","legacy_extra_field","legacy_bad_type") else 200)
         body = json.dumps(response).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -102,7 +104,7 @@ def run_test():
     try:
         for model, _family in MODELS:
             for scenario in ("success", "wrong_name", "bad_type", "multiple", "forbidden",
-                             *(() if model == "minimax-m3" else ("unsupported_native",))):
+                             ("unsupported_native", "legacy_extra_field", "legacy_bad_type")):
                 server.scenario = scenario
                 result = subprocess.run(["java", "-cp", str(ROOT / "bin"),
                     "avalon.NativeToolHttpProbe", model, "cast_vote",
