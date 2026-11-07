@@ -4,11 +4,11 @@ A Java-based multi-agent Avalon social-deduction game with a centralized authori
 
 ## Project layout
 
-- `game/` — R11 playable Java/Web baseline, incorporating R10 user-provided art. Seat #1 is human-controlled in the actual game.
-- `agent-tests/` — R12.1 six-model automated test harness, with R12.1 retry, timeout, token and fallback audits. Seat #1 is model-controlled **only for autonomous testing**.
+- `game/` — R13 integrated Java/Web game with R12.2 memory, leader review and R14 Tool Calling; seat #1 remains human-controlled.
+- `agent-tests/` — six-model autonomous test harness incorporating R12.1 retry/usage audits, R12.2 evidence and beliefs, and R14 native Tool Calling. Seat #1 is model-controlled **only for autonomous testing**.
 - `docs/` — architecture baseline, roadmap and migration instructions.
 
-**Important:** `game/` and `agent-tests/` are still separate implementations. Their Java engines have **not yet been merged**. R12.2 will add an authoritative public evidence ledger, independent beliefs and post-discussion team review, followed by R13 integration.
+**Important:** `game/` and `agent-tests/` have separate runtime entry points, while the implemented Agent and evidence modules are synchronized. The six-model tester does not replace the human in the Web UI.
 
 ## Environment and commands
 
