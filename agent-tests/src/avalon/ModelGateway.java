@@ -184,6 +184,7 @@ final class ModelGateway {
         }
         preferredFamily=family;
         primaryProvider=new ProviderConfig(go?"opencode_go":"glm",key,model,endpoint,go,session);
+        activeProviderId=primaryProvider.id;activeModel=primaryProvider.model;
         String fallbackKey=System.getenv().getOrDefault("JUFLOW_API_KEY","");
         boolean fallbackRequested="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
         if(fallbackRequested && fallbackKey.isBlank() && (seat==2||seat==6)){
@@ -708,4 +709,5 @@ final class ModelGateway {
         lastOutcome=outcome;
         AuditLog.record(entry);
         return "success".equals(outcome)?result:null;
+    }
 }
