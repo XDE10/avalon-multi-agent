@@ -16,7 +16,7 @@ public final class GoPreflight {
             case 1 -> List.of("gpt-5.4-nano","beam-free");
             case 2 -> List.of();
             case 3 -> List.of();
-            case 4 -> List.of("mimo-v2.6-flash","beam-free");
+            case 4 -> List.of();
             case 5 -> List.of("beam-free");
             case 6 -> List.of("beam-free");
             default -> List.of();
