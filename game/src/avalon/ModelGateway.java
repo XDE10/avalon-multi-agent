@@ -166,12 +166,14 @@ final class ModelGateway {
         long latencyMs;
         boolean sent=false;
         boolean usageKnown=false;
+        boolean nativeToolRequest=false;
         long inTokens=0;
         long outTokens=0;
         Map<String,Object> details(){
             Map<String,Object> m=new LinkedHashMap<>();
             m.put("route",route.name());m.put("http_status",status);m.put("outcome",outcome);
             m.put("latency_ms",latencyMs);m.put("request_sent",sent);
+            m.put("native_tool_request",nativeToolRequest);
             m.put("usage_reported",usageKnown);m.put("usage",new LinkedHashMap<>(usage));
             m.put("content_chars",rawContentChars);m.put("reasoning_chars",reasoningChars);
             if(!finishReason.isBlank())m.put("finish_reason",finishReason);
@@ -245,6 +247,7 @@ final class ModelGateway {
             boolean nativeTool=toolName!=null && ("1".equals(mode)
                 || (!"0".equals(mode) && !"false".equalsIgnoreCase(mode)
                     && go && official(goEndpoint(route))));
+            a.nativeToolRequest=nativeTool;
             Map<String,Object> body;
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
                 body=new LinkedHashMap<>(Map.of("model",model,"system",system,
@@ -417,7 +420,9 @@ final class ModelGateway {
         else if(call>maxCalls)outcome="quota_calls_exhausted";
         else{
             ApiFamily currentRoute=preferredFamily;
-            Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,toolName);
+            String activeTool=toolName;
+            boolean protocolFallback=false;
+            Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
             if("success".equals(latest.outcome) && validator!=null && !validator.test(latest.text)){
                 latest.outcome="invalid_schema_or_content";
             }
@@ -430,7 +435,7 @@ final class ModelGateway {
                 if(go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
                     ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome))){
                     currentRoute=ApiFamily.CHAT_COMPLETIONS;
-                    Attempt alt=request(currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,toolName);
+                    Attempt alt=request(currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,activeTool);
                     if("success".equals(alt.outcome)){
                         if(validator!=null && !validator.test(alt.text))alt.outcome="invalid_schema_or_content";
                         else preferredFamily=ApiFamily.CHAT_COMPLETIONS;
@@ -440,7 +445,12 @@ final class ModelGateway {
                     latest=alt;
                     continue;
                 }
-                if(!isRetryableOutcome(latest.outcome,preflightMode))break;
+                // Some OpenAI-compatible gateways do not support native tools for every model.
+                // Retry as legacy structured JSON only after an explicit 400 protocol rejection;
+                // keep every action subject to the same Java validator and the same deadline.
+                if("http_400".equals(latest.outcome) && activeTool!=null){
+                    activeTool=null;protocolFallback=true;
+                }else if(!isRetryableOutcome(latest.outcome,preflightMode))break;
 
                 String prevOutcome=latest.outcome;
                 if("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome)||prevOutcome.startsWith("http_5")||"http_429".equals(prevOutcome)){
@@ -466,7 +476,7 @@ final class ModelGateway {
                 double retryTemp="invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && retryHint.contains("重复")
                     ? Math.min(0.92,temperature+0.12) : temperature;
 
-                Attempt retry=request(currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,toolName);
+                Attempt retry=request(currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
                 if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text)){
                     retry.outcome="invalid_schema_or_content";
                 }
@@ -486,6 +496,7 @@ final class ModelGateway {
                 }else unknownUsage++;
             }
             usage.put("input_tokens",inTotal);usage.put("output_tokens",outTotal);
+            usage.put("native_to_legacy_protocol_fallback",protocolFallback);
             usage.put("usage_reported_attempts",knownUsage);usage.put("usage_missing_attempts",unknownUsage);
             effectiveRoute=latest.route.name();actualOfficial=official(latest.url);
         }
