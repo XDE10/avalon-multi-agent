@@ -57,6 +57,7 @@ public final class GoPreflight {
         int first=("script".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_SEAT1_MODE","model"))?2:1);
         HashSet<String> used=new HashSet<>();
         LinkedHashMap<Integer,String> chosen=new LinkedHashMap<>();
+        boolean juflowToolProbeDone=false;
         for(int seat=first;seat<=6;seat++) {
             // Explicit caller overrides remain authoritative; never silently replace them.
             String override=System.getenv("AVALON_SEAT_"+seat+"_MODEL");
@@ -92,7 +93,7 @@ public final class GoPreflight {
                         ok=false;
                         break;
                     }
-                    if(seat==2 && gateway.fallbackRequested()){
+                    if(gateway.fallbackRequested() && !juflowToolProbeDone){
                         if(!gateway.fallbackEnabled()){
                             System.err.println("FAIL: Juflow fallback was requested but its key or endpoint configuration is invalid.");
                             ok=false;break;
@@ -117,6 +118,7 @@ public final class GoPreflight {
                             ok=false;break;
                         }
                         System.out.println("OK Juflow DeepSeek fallback (native propose_team Tool Calling and usage verified)");
+                        juflowToolProbeDone=true;
                     }
                     used.add(candidate);chosen.put(seat,candidate);seatOk=true;
                     System.out.printf("OK seat %d model %s (response and usage received)%n",seat,candidate);
