@@ -40,6 +40,12 @@ jobs:
           OPENCODE_GO_API_KEY: ''
           JUFLOW_API_KEY: ''
         run: python3 scripts/test_juflow_failover.py
+      - name: Web game DeepSeek Juflow failover and native Tool Calling
+        working-directory: game
+        env:
+          OPENCODE_GO_API_KEY: ''
+          JUFLOW_API_KEY: ''
+        run: python3 scripts/test_juflow_failover.py
       - name: Paid MiMo seat 4 and no-free-downgrade preflight regression
         working-directory: agent-tests
         env:
