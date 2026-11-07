@@ -16,11 +16,11 @@ public final class ToolCallingTests {
     }
     private static Map<String,Object> response(String name,Object raw,ModelGateway.ApiFamily family) {
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES)
-            return obj("output",List.of(obj("type","function_call","name",name,"arguments",raw,"call_id","call_123")));
+            return obj("output",new ArrayList<>(List.of(obj("type","function_call","name",name,"arguments",raw,"call_id","call_123"))));
         if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)
-            return obj("content",List.of(obj("type","tool_use","name",name,"input",raw,"id","toolu_123")));
-        return obj("choices",List.of(obj("message",obj("tool_calls",List.of(
-            obj("type","function","function",obj("name",name,"arguments",raw)))))));
+            return obj("content",new ArrayList<>(List.of(obj("type","tool_use","name",name,"input",raw,"id","toolu_123"))));
+        return obj("choices",List.of(obj("message",obj("tool_calls",new ArrayList<>(List.of(
+            obj("type","function","function",obj("name",name,"arguments",raw))))))));
     }
     public static void main(String[] ignored) {
         String[] names={GameToolCalling.PROPOSE,GameToolCalling.REVIEW,GameToolCalling.VOTE,
