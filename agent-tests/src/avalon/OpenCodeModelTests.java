@@ -7,7 +7,8 @@ public final class OpenCodeModelTests {
         for(int seat=1;seat<=6;seat++)unique.add(ModelGateway.defaultModel(seat));
         check(unique.size()==5,"Only seats 2 and 6 should share one model ID");
         check(ModelGateway.defaultModel(2).equals(ModelGateway.defaultModel(6)),"Seats 2/6 share DeepSeek");
-        check(ModelGateway.defaultModel(4).equals("mimo-v2.6-flash-free"),"MiMo console listed free ID");
+        check(ModelGateway.defaultModel(4).equals("mimo-v2.6-flash"),"Seat 4 uses paid MiMo Flash");
+        check(GoPreflight.backup(4).isEmpty(),"Seat 4 must never silently downgrade to a free model");
         check(ModelGateway.defaultModel(6).equals("deepseek-v4.1-flash"),"Seat 6 uses same DeepSeek as seat 2");
         for(int seat=1;seat<=6;seat++)
             for(String alt:GoPreflight.backup(seat))
