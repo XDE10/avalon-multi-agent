@@ -21,6 +21,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(size).decode("utf-8"))
         family = self.path.strip("/")
         assert family in ("responses", "chat", "messages"), family
+        scenario = self.server.scenario
+        if scenario == "unsupported_native" and "tools" not in request:
+            legacy = ({"output_text": '{"approve":true}'} if family == "responses"
+                else {"content": [{"type": "text", "text": '{"approve":true}'}]} if family == "messages"
+                else {"choices": [{"message": {"content": '{"approve":true}'}}]})
+            body = json.dumps(legacy).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.server.seen += 1
+            return
         assert "tools" in request and len(request["tools"]) == 1, request
         assert "tool_choice" in request, request
         tool = request["tools"][0]
@@ -38,7 +51,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                   else tool.get("input_schema", tool.get("parameters")))
         assert schema["additionalProperties"] is False
         assert schema["properties"]["approve"]["type"] == "boolean"
-        scenario = self.server.scenario
         name = "other_tool" if scenario == "wrong_name" else "cast_vote"
         arguments = '{"approve":"true"}' if scenario == "bad_type" else '{"approve":true}'
         if family == "responses":
@@ -54,7 +66,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             response = {"choices": [{"message":
                 {"tool_calls": [call, call] if scenario == "multiple" else [call]}}]}
         response["usage"] = {"input_tokens": 10, "output_tokens": 5}
-        status = 403 if scenario == "forbidden" else 200
+        status = 403 if scenario == "forbidden" else (400 if scenario == "unsupported_native" else 200)
         body = json.dumps(response).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -89,11 +101,12 @@ def run_test():
     verified = 0
     try:
         for model, _family in MODELS:
-            for scenario in ("success", "wrong_name", "bad_type", "multiple", "forbidden"):
+            for scenario in ("success", "wrong_name", "bad_type", "multiple", "forbidden",
+                             *(() if model == "minimax-m3" else ("unsupported_native",))):
                 server.scenario = scenario
                 result = subprocess.run(["java", "-cp", str(ROOT / "bin"),
                     "avalon.NativeToolHttpProbe", model, "cast_vote",
-                    str(scenario == "success").lower()], env=env, cwd=ROOT,
+                    str(scenario in ("success", "unsupported_native")).lower()], env=env, cwd=ROOT,
                     capture_output=True, text=True, timeout=18, check=False)
                 if result.returncode:
                     raise AssertionError("%s %s exit=%s\nstdout=%s\nstderr=%s"
