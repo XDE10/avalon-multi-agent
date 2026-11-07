@@ -20,6 +20,7 @@ if [[ -f "$_AVALON_ENV_PATH" ]]; then
         _AVALON_ENV_VALUE="${BASH_REMATCH[3]}"
         case "$_AVALON_ENV_KEY" in
             OPENCODE_GO_API_KEY|OPENCODE_GO_*) ;;
+            JUFLOW_API_KEY|JUFLOW_*) ;;
             GLM_API_KEY|GLM_MODEL|GLM_ENDPOINT|AVALON_*) ;;
             *)
                 printf '[Avalon env] Unsupported variable at line %s: %s\n' "$_AVALON_ENV_LINE_NO" "$_AVALON_ENV_KEY" >&2
