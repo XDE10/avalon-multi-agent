@@ -51,8 +51,9 @@ if [[ -f "$_AVALON_ENV_PATH" ]]; then
             _AVALON_ENV_VALUE="${_AVALON_ENV_VALUE%"${_AVALON_ENV_VALUE##*[![:space:]]}"}"
         fi
 
-        # A value exported by the caller takes precedence over the local .env file.
-        if [[ ! -v $_AVALON_ENV_KEY ]]; then
+        # A non-empty value exported by the caller takes precedence over .env.
+        # Empty inherited variables do not mask a valid local credential.
+        if [[ -z "${!_AVALON_ENV_KEY:-}" ]]; then
             printf -v "$_AVALON_ENV_KEY" '%s' "$_AVALON_ENV_VALUE"
             export "$_AVALON_ENV_KEY"
         fi
