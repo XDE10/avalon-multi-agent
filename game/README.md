@@ -18,16 +18,22 @@
 
 价格为 2026-11-06 参考值，**以服务商账单为准**。OpenCode Go 有每模型独立额度和 5 小时／周／月滚动限制。其官方文档说明 Go 主要设计用于编程代理流量；把它用于非编程桌游智能体可能不属于服务商支持的典型用途，务必先确认该使用场景被允许。不保证请求能通过，也不会规避其限制。
 
-### WSL / Git Bash：安全输入密钥（不会写入工程或命令历史）
+### 推荐：使用仓库根目录 `.env`，不必每次 export
+
+从仓库根目录执行一次：
 
 ```bash
-export AVALON_PROVIDER=opencode_go
-read -r -s -p 'OpenCode Go API Key: ' OPENCODE_GO_API_KEY; echo
-export OPENCODE_GO_API_KEY
-bash scripts/run.sh
+cd /d/Avalon/avalon-multi-agent
+bash scripts/setup_env.sh
 ```
 
-API Key 只由 Java 进程读取环境变量。**不要写进 `.java`、`.json`、截图、README、Git 或导出的 ZIP。** 如密钥曾经在聊天中明文发送，建议在控制台轮换旧密钥再使用新密钥。
+编辑仓库根目录的 `.env`，填写 `OPENCODE_GO_API_KEY=你的新密钥`，并保留 `AVALON_PROVIDER=opencode_go`。然后启动网页游戏：
+
+```bash
+bash game/scripts/run.sh
+```
+
+Git Bash 和 PowerShell 启动器都会自动读取同一份仓库根目录 `.env`。真实 `.env` 已被 Git 忽略，只有 `.env.example` 会提交。不要把密钥放进源码、README、GitHub 或聊天；此前在聊天中粘贴过的密钥应先轮换。
 
 可以通过 `AVALON_SEAT_2_MODEL` ... `AVALON_SEAT_6_MODEL` 逐个覆盖模型 ID，例如：
 
@@ -117,21 +123,22 @@ bash scripts/run.sh
 
 可选：使用 GLM 为五名独立 AI 生成圆桌发言及**结构化行动建议**（提名、投票、邪恶阵营任务卡、刺杀）。所有模型输出都经过 Java 的合法性校验；异常时回退本地规则策略。
 
-**WSL / Git Bash**
+**推荐：统一使用仓库根目录 `.env`，不必每次 export**
+
+从仓库根目录执行一次：
 
 ```bash
-export GLM_API_KEY='你的密钥'
-export GLM_MODEL='glm-4-flash'   # 可按账户的可用模型修改
-bash scripts/run.sh
+cd /d/Avalon/avalon-multi-agent
+bash scripts/setup_env.sh
 ```
 
-**PowerShell**
+编辑仓库根目录的 `.env`：使用 OpenCode Go 时填写 `OPENCODE_GO_API_KEY=你的新密钥` 并保留 `AVALON_PROVIDER=opencode_go`；使用 GLM 时填写 `GLM_API_KEY=你的密钥` 并将 `AVALON_PROVIDER=glm`。然后启动网页游戏：
 
-```powershell
-$env:GLM_API_KEY = '你的密钥'
-$env:GLM_MODEL = 'glm-4-flash'
-.\scripts\run.ps1
+```bash
+bash game/scripts/run.sh
 ```
+
+Git Bash 和 PowerShell 启动器都会自动读取同一份仓库根目录 `.env`。真实 `.env` 已被 Git 忽略，只有 `.env.example` 会提交。
 
 可选：`GLM_ENDPOINT` 自定义兼容的聊天补全端点。默认是 `https://open.bigmodel.cn/api/paas/v4/chat/completions`。**公开发言按座次串行**，每次更新公开历史再调用下一名 AI；投票、匿名任务卡仍可并行，因为它们不能听到别人的秘密选择。模型调用默认约 8–9 秒超时。`AVALON_CONTEXT_CHARS` 控制公开历史输入的保守字符预算（默认 48000），不是精确 Token 计数：预算内优先传完整历史，超过才采用确定性公开事实摘录和最近完整事件；真实模型上线前还应监控 API usage 和输出预留。模型可以输出 `{"team":[1,2]}`、`{"approve":true}`、`{"fail":false}`、`{"target":4}` 等结构化建议；Java 会严格校验人数、角色权限、目标与类型，非法/超时/错误 JSON 都回退规则 Bot。每个 AI 的请求只包含本 AI 的合法私密观测与公共记录，**不把整张身份表发给模型**。
 

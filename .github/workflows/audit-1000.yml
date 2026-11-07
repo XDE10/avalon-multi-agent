@@ -6,6 +6,12 @@ on:
       - 'agent-tests/src/**'
       - 'agent-tests/scripts/**'
       - 'scripts/audit_1000.sh'
+      - 'scripts/load_env.sh'
+      - 'scripts/test_load_env.sh'
+      - '.env.example'
+      - 'game/scripts/run.sh'
+      - 'game/scripts/run.ps1'
+      - 'agent-tests/scripts/run_10_real_games.sh'
       - '.github/workflows/audit-1000.yml'
   workflow_dispatch:
 permissions:
@@ -20,6 +26,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Verify safe local .env loading
+        run: bash scripts/test_load_env.sh
       - name: Run 1000+ complete games in each engine and native tool fuzz
         run: bash scripts/audit_1000.sh
       - name: Upload reproducible audit logs

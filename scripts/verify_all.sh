@@ -20,6 +20,7 @@ run(){ echo "===== $* =====" | tee -a "$OUT"; "$@" >> "$OUT" 2>&1; echo "PASS $*
 cd "$ROOT"
 run bash game/scripts/build.sh
 run bash agent-tests/scripts/build.sh
+run bash scripts/test_load_env.sh
 run java -cp game/bin avalon.R122EvidenceTests
 run java -cp agent-tests/bin avalon.R122EvidenceTests
 run java -cp agent-tests/bin avalon.InteractionTests

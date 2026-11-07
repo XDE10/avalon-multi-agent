@@ -2,6 +2,9 @@
 set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT/.." && pwd)"
+# Load the repository-root .env before checking provider credentials or run limits.
+source "$REPO_ROOT/scripts/load_env.sh"
 # All project-generated data, logs, temporary files, and backups stay under the project root by default.
 # On Windows, unpack this project on D:; no writes to C:/Users/... for audits or temp files.
 mkdir -p "$ROOT/reports" "$ROOT/logs" "$ROOT/runtime" "$ROOT/backups"

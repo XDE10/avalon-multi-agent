@@ -14,14 +14,38 @@ A Java-based multi-agent Avalon social-deduction game with a centralized authori
 
 Requirements: Java 17 JDK, Bash (Windows 11 Git Bash or WSL), and Python 3.8+ for the audit tools.
 
+### Local API keys and settings (.env)
+
+The repository already ignores the real `.env` file. Create it once from the committed template:
+
 ```bash
-bash game/scripts/run.sh
-bash agent-tests/scripts/build.sh
-cd agent-tests
-bash scripts/run_r121_offline_review.sh
-# Optional live API smoke test; incurs real provider usage
-AVALON_REAL_GAMES=1 bash scripts/run_10_real_games.sh
+bash scripts/setup_env.sh
 ```
+
+Open the repository-root `.env` file (at `D:\Avalon\avalon-multi-agent\.env` on the Windows setup), put your **rotated OpenCode Go key** after `OPENCODE_GO_API_KEY=`, and save. Do not put the key in GitHub, Java source, a command line, or chat. The `.env.example` starts with `AVALON_REAL_GAMES=1` and conservative request/cost estimates for the first live smoke test.
+
+Both `game/scripts/run.sh` and `agent-tests/scripts/run_10_real_games.sh` load this repository-root `.env` automatically. The PowerShell Web launcher loads it too. Existing environment variables exported in the terminal take precedence over `.env`. The loader parses values as data (it does not execute shell commands). Build and offline CI scripts do not load `.env` and never make paid API calls.
+
+To confirm Git will ignore your local key file:
+
+```bash
+git check-ignore -v .env
+git status --short
+```
+
+### Run the project
+
+```bash
+# Local browser game: human seat #1 + five AI
+bash game/scripts/run.sh
+# Browser: http://127.0.0.1:8765/
+
+# One real six-model autonomous smoke game (reads the same root .env)
+cd agent-tests
+bash scripts/run_10_real_games.sh
+```
+
+After the one-game report is reviewed, change `AVALON_REAL_GAMES` in `.env` to increase the run count deliberately.
 
 The actual playable game starts at `http://127.0.0.1:8765/` by default.
 
@@ -41,7 +65,7 @@ See **[Native Tool Calling design and acceptance plan](docs/TOOL_CALLING_DESIGN.
 
 ## Security
 
-The repository is private. Never commit an API key, `.env`, model request/response logs, hidden-role transcripts, or raw test reports. Keep `reports/`, `logs/`, `runtime/`, `backups/` on the **D: project directory**; they are ignored by Git. The runner reads `OPENCODE_GO_API_KEY` from a locally supplied environment variable or non-echoed prompt. If a credential has been shared in chat, rotate it.
+The repository is private. Never commit API keys, the real `.env`, model request/response logs, hidden-role transcripts, or raw test reports. Keep `reports/`, `logs/`, `runtime/`, `backups/` on the **D: project directory**; they are ignored by Git. Create the local key file with `bash scripts/setup_env.sh`; the launchers load it automatically. If a credential has been shared in chat, rotate it.
 
 GitHub Actions runs offline tests only, without API credentials or paid model calls. Art may contain user-supplied/third-party assets; check rights before public release.
 

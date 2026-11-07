@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent $root
+. (Join-Path $repoRoot 'scripts/load_env.ps1')
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin') | Out-Null
 $javaFiles = @(Get-ChildItem (Join-Path $root 'src/avalon') -Filter '*.java' | ForEach-Object { $_.FullName })
 & javac --release 17 -encoding UTF-8 -d (Join-Path $root 'bin') @javaFiles
