@@ -21,10 +21,11 @@ printf 'Project root:  %s\n' "$ROOT"
 printf 'Audit output:  %s\n' "$AUDIT_DIR"
 printf 'Logs mirror:   %s/logs/\n' "$ROOT"
 if [[ -z "${OPENCODE_GO_API_KEY:-}" ]]; then
-    if [[ ! -t 0 ]]; then echo 'ERROR: OPENCODE_GO_API_KEY must be provided via a secure environment variable.' >&2; exit 2; fi
-    read -rs -p 'OpenCode Go API Key (not echoed): ' OPENCODE_GO_API_KEY
-    printf '\n'
-    export OPENCODE_GO_API_KEY
+    printf 'ERROR: OPENCODE_GO_API_KEY was not found.\\n' >&2
+    printf 'This launcher already reads it automatically from the repository-root .env: %s/.env\\n' "$REPO_ROOT" >&2
+    printf 'It also accepts an OPENCODE_GO_API_KEY exported in the current shell.\\n' >&2
+    printf 'Configure it once locally; the launcher will never ask you to paste it on each run.\\n' >&2
+    exit 2
 fi
 # Prevent mock endpoints from being accidentally reported as real provider games.
 unset AVALON_ALLOW_TEST_ENDPOINT
