@@ -33,6 +33,22 @@ git check-ignore -v .env
 git status --short
 ```
 
+### DeepSeek fallback through Juflow
+
+Seats **#2 and #6** keep OpenCode Go DeepSeek as primary. When that provider returns HTTP 429/408/5xx, times out, or has a transport/DNS failure, both seats switch to Juflow's OpenAI-compatible Chat Completions endpoint for the rest of that JVM run. HTTP 401/403 are not hidden by failover. The shared circuit breaker prevents seat #6 from immediately repeating a failing Go request after seat #2 has already opened the circuit.
+
+The Juflow overview documents `https://juflowai.com/v1` as the OpenAI Base URL and lists `DeepSeek-V4.1-flash` as a model ID. Native Tool Calling is not assumed from the overview: preflight sends a real `propose_team` function call and refuses live-game admission if Juflow does not return a valid native tool call.
+
+After rotating any key previously pasted into chat, open the Juflow model plaza and read its current input/output rates. Configure the local .env securely from Windows PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
+```
+
+The helper prompts for the new API key without echoing it, asks for the model-plaza rates in USD per million tokens, preserves unrelated .env settings, and writes a local backup. It enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The real key and prices remain in the ignored root `.env`; they are never committed.
+
+With the USD stop guard enabled, both Juflow rates are required. Do not substitute DeepSeek's direct API price: Juflow's own model-plaza rate is the relevant price. The runner's preflight checks all six primary seat models plus Juflow native Tool Calling before any game begins.
+
 ### Run the project
 
 ```bash

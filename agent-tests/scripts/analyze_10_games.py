@@ -55,7 +55,14 @@ def analyze(path:Path):
         'failures':collections.Counter(),'in_tokens':0,'out_tokens':0,'latencies':[],'reported_allowance':[],
         'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter(),
         'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0,
-        'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0
+        'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0,
+        'providers':set()
+    })
+    provider_aggregated=collections.defaultdict(lambda:{
+        'requests':0,'successes':0,'failures':collections.Counter(),'input_tokens':0,
+        'output_tokens':0,'usage_reported_attempts':0,'usage_missing_attempts':0,
+        'native_tool_requests':0,'latencies':[],'nominal_estimated_usd':0.0,
+        'unknown_priced_requests':0,'models':set()
     })
     physical_count_mismatches=[]
     for g in sorted(i for i in by_game if i>0):
@@ -158,6 +165,31 @@ def analyze(path:Path):
                 # A present attempts array is authoritative, including [] for a
                 # locally blocked logical call. Zero-token summary fields are not usage.
                 for attempt in sent_rows:
+                    provider_id=attempt.get('provider','unknown')
+                    provider_model=attempt.get('provider_model') or e.get('effective_model') or e.get('model','unknown')
+                    a['providers'].add(provider_id)
+                    pa=provider_aggregated[provider_id]
+                    pa['requests']+=1
+                    pa['models'].add(provider_model)
+                    if attempt.get('outcome')=='success':pa['successes']+=1
+                    else:pa['failures'][str(attempt.get('outcome'))]+=1
+                    if attempt.get('native_tool_request'):pa['native_tool_requests']+=1
+                    if isinstance(attempt.get('latency_ms'),(int,float)):
+                        pa['latencies'].append(float(attempt['latency_ms']))
+                    if attempt.get('usage_reported') is True:
+                        pa['usage_reported_attempts']+=1
+                        ai=int(attempt.get('input_tokens',0) or 0)
+                        ao=int(attempt.get('output_tokens',0) or 0)
+                        pa['input_tokens']+=ai;pa['output_tokens']+=ao
+                        if provider_id=='juflow':
+                            ri=attempt.get('input_usd_per_million')
+                            ro=attempt.get('output_usd_per_million')
+                            rate=(float(ri),float(ro)) if isinstance(ri,(int,float)) and isinstance(ro,(int,float)) and ri>0 and ro>0 else None
+                        else:
+                            rate=RATES.get(provider_model)
+                        if rate is None:pa['unknown_priced_requests']+=1
+                        else:pa['nominal_estimated_usd']+=(ai*rate[0]+ao*rate[1])/1_000_000.0
+                    else:pa['usage_missing_attempts']+=1
                     if attempt.get('native_tool_request'):
                         a['native_tool_requests']+=1
                         if str(attempt.get('outcome','')).startswith('tool_'):
@@ -192,18 +224,36 @@ def analyze(path:Path):
                     a['usage_missing_attempts']+=phys
                 if phys>0:
                     a['latencies'].append(float(e.get('latency_ms',0)))
+    provider_stats={}
+    provider_cost=0.0
+    for provider_id,row in provider_aggregated.items():
+        provider_cost+=row['nominal_estimated_usd']
+        provider_stats[provider_id]={
+            'physical_http_requests':row['requests'],'successes':row['successes'],
+            'failures':dict(row['failures']),'models':sorted(row['models']),
+            'input_tokens':row['input_tokens'],'output_tokens':row['output_tokens'],
+            'usage_reported_attempts':row['usage_reported_attempts'],
+            'usage_missing_attempts':row['usage_missing_attempts'],
+            'native_tool_requests':row['native_tool_requests'],
+            'unknown_priced_requests':row['unknown_priced_requests'],
+            'latency_median_ms':round(statistics.median(row['latencies']),1) if row['latencies'] else 0,
+            'nominal_estimated_usd':round(row['nominal_estimated_usd'],6),
+            'cost_estimate_complete':row['usage_missing_attempts']==0 and row['unknown_priced_requests']==0
+        }
     model_stats={}
     cost=0
     total_unknown_usage=0
     unknown_priced_models=[]
     for model,r in aggregated.items():
         rate=RATES.get(model,(0,0))
-        estimate=(r['in_tokens']*rate[0]+r['out_tokens']*rate[1])/1_000_000
-        cost+=estimate
+        estimate=0.0 if 'juflow' in r['providers'] else (r['in_tokens']*rate[0]+r['out_tokens']*rate[1])/1_000_000
+        if 'juflow' not in r['providers']:cost+=estimate
         total_unknown_usage+=r['usage_missing_attempts']
         if model not in RATES:unknown_priced_models.append(model)
         model_stats[model]={
           'calls':r['attempts'],'success':r['successes'],
+          'providers':sorted(r['providers']),
+          'provider_cost_breakdown_required':'juflow' in r['providers'],
           'recovered_via_retry':r['recovered_via_retry'],
           'physical_http_requests':r['physical_requests'],
           'cost_guard_blocked_calls':r['cost_guard_blocked_calls'],
@@ -217,7 +267,7 @@ def analyze(path:Path):
           'native_tool_http_requests':r['native_tool_requests'],
           'native_tool_protocol_errors':r['native_tool_protocol_errors'],
           'native_to_legacy_protocol_fallbacks':r['native_to_legacy_decisions'],
-          'cost_estimate_complete':r['usage_missing_attempts']==0 and model in RATES,
+          'cost_estimate_complete':r['usage_missing_attempts']==0 and model in RATES and 'juflow' not in r['providers'],
           'latency_median_ms':round(statistics.median(r['latencies']),1) if r['latencies'] else 0,
           'nominal_estimated_usd':round(estimate,5),
           'opencode_allowance_raw_samples':r['reported_allowance'][-3:],
@@ -232,34 +282,43 @@ def analyze(path:Path):
     preflight_diagnostics=[]
     for event in preflight:
         model=event.get('model','unknown')
-        rate=RATES.get(model)
         attempts=event.get('attempts') or []
-        model_in=0
-        model_out=0
+        event_in=0
+        event_out=0
         for attempt in attempts:
             if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:
                 continue
+            provider_id=attempt.get('provider','unknown')
+            provider_model=attempt.get('provider_model') or model
             if attempt.get('usage_reported') is True:
                 in_tokens=int(attempt.get('input_tokens',0) or 0)
                 out_tokens=int(attempt.get('output_tokens',0) or 0)
                 preflight_input_tokens+=in_tokens
                 preflight_output_tokens+=out_tokens
-                model_in+=in_tokens
-                model_out+=out_tokens
+                event_in+=in_tokens
+                event_out+=out_tokens
+                if provider_id=='juflow':
+                    ri=attempt.get('input_usd_per_million')
+                    ro=attempt.get('output_usd_per_million')
+                    rate=(float(ri),float(ro)) if isinstance(ri,(int,float)) and isinstance(ro,(int,float)) and ri>0 and ro>0 else None
+                else:
+                    rate=RATES.get(provider_model)
+                if rate is None:
+                    priced_key=f'{provider_id}:{provider_model}'
+                    if priced_key not in preflight_unknown_priced_models:
+                        preflight_unknown_priced_models.append(priced_key)
+                else:
+                    preflight_cost+=(in_tokens*rate[0]+out_tokens*rate[1])/1_000_000.0
             else:
                 preflight_unknown_usage+=1
-        if rate is None:
-            if model not in preflight_unknown_priced_models:
-                preflight_unknown_priced_models.append(model)
-        else:
-            preflight_cost+=(model_in*rate[0]+model_out*rate[1])/1_000_000.0
         last=attempts[-1] if attempts and isinstance(attempts[-1],dict) else {}
         diag=last.get('response_diagnostics') or {}
         event_usage=event.get('usage') or {}
         if not isinstance(event_usage,dict):
             event_usage={}
         preflight_diagnostics.append({
-            'seat':event.get('seat'),'model':model,'outcome':event.get('outcome'),
+            'seat':event.get('seat'),'model':model,'effective_model':event.get('effective_model'),
+            'provider':event.get('provider'),'outcome':event.get('outcome'),
             'http_status':event.get('http_status'),
             'error_code':last.get('error_code'),'error_type':last.get('error_type'),
             'provider_error_classification':last.get('provider_error_classification'),
@@ -267,10 +326,10 @@ def analyze(path:Path):
             'remaining_requests':diag.get('x-ratelimit-remaining-requests') or diag.get('ratelimit-remaining'),
             'remaining_tokens':diag.get('x-ratelimit-remaining-tokens'),
             'usage_complete':event.get('usage_complete'),
-            'input_tokens':event_usage.get('input_tokens',0),
-            'output_tokens':event_usage.get('output_tokens',0),
+            'input_tokens':event_usage.get('input_tokens',event_in),
+            'output_tokens':event_usage.get('output_tokens',event_out),
         })
-    cost+=preflight_cost
+    cost=provider_cost+preflight_cost
     total_unknown_usage+=preflight_unknown_usage
     for model in preflight_unknown_priced_models:
         if model not in unknown_priced_models:
@@ -303,8 +362,8 @@ def analyze(path:Path):
       'games_full_five_model_script_baseline':sum(x['strict_full_model_game'] and x['seat_1_mode']=='script' for x in per_game),
       'games_mixed_or_failed':sum(not x['strict_full_model_game'] for x in per_game),
       'games_all_mock_success':sum(x['all_mock_success'] for x in per_game),
-      'model_stats':model_stats,'nominal_total_estimated_usd':round(cost,5),
-      'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models),
+      'model_stats':model_stats,'provider_stats':provider_stats,'nominal_total_estimated_usd':round(cost,5),
+      'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models) or any(v['unknown_priced_requests']>0 for v in provider_stats.values()),
       'models_without_reference_rate':unknown_priced_models,
       'physical_requests_with_unknown_usage':total_unknown_usage,
       'audit_physical_count_mismatches':physical_count_mismatches,
@@ -325,6 +384,11 @@ def analyze(path:Path):
             f'- 标准费率估算：${cost:.5f}（含预检及正式对局已知 Token；缓存、Go allowance 另计）','',
             f'- 正式对局 HTTP 请求：{sum(x["physical_http_requests"] for x in per_game)}；费用保护拦截逻辑调用：{sum(x["cost_guard_blocked_calls"] for x in per_game)}（其中无 HTTP：{sum(x["cost_guard_blocked_without_http"] for x in per_game)}）',
             f'- 审计 HTTP 计数不一致事件：{len(physical_count_mismatches)}',
+            '## 正式对局供应商统计','',
+            '| 供应商 | HTTP 请求 | 成功 | 失败 | 输入 Token | 输出 Token | 原生工具请求 | 用量未知 | 中位延迟 ms | 估算 USD | 费用完整 |',
+            '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
+            *[f'| {provider} | {row["physical_http_requests"]} | {row["successes"]} | {sum(row["failures"].values())} | {row["input_tokens"]} | {row["output_tokens"]} | {row["native_tool_requests"]} | {row["usage_missing_attempts"]} | {row["latency_median_ms"]} | ${row["nominal_estimated_usd"]:.6f} | {"是" if row["cost_estimate_complete"] else "否"} |' for provider,row in sorted(provider_stats.items())],
+            '',
             '## 预检逐席位诊断','',
             '| 座位 | 模型 | 结果 | HTTP | 错误码 | 错误类型 | 分类提示 | Retry-After | 剩余请求 | 剩余 Token | 用量完整 |',
             '|---:|---|---|---:|---|---|---|---|---|---|---|',

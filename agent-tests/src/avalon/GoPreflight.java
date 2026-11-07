@@ -40,10 +40,24 @@ public final class GoPreflight {
         if(System.getenv().getOrDefault("OPENCODE_GO_API_KEY", "").isBlank()) {
             System.err.println("FAIL: OPENCODE_GO_API_KEY is not configured in this process");System.exit(2);
         }
+        boolean fallbackEnabledByConfig="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
+        boolean fallbackRequested=fallbackEnabledByConfig &&
+            (System.getenv().getOrDefault("AVALON_SEAT_2_MODEL",ModelGateway.defaultModel(2)).toLowerCase(Locale.ROOT).contains("deepseek")
+             || System.getenv().getOrDefault("AVALON_SEAT_6_MODEL",ModelGateway.defaultModel(6)).toLowerCase(Locale.ROOT).contains("deepseek"));
+        if(fallbackRequested && System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank()){
+            System.err.println("FAIL: JUFLOW_API_KEY is required when DeepSeek Juflow fallback is enabled.");
+            System.exit(2);
+        }
+        if(fallbackRequested && ModelGateway.costGuardEnabled()
+            && !ModelGateway.juflowCostRatesConfigured()){
+            System.err.println("FAIL: configure JUFLOW_INPUT_USD_PER_MILLION and JUFLOW_OUTPUT_USD_PER_MILLION from the Juflow model pricing page before enabling the USD cost stop guard.");
+            System.exit(2);
+        }
         boolean ok=true;
         int first=("script".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_SEAT1_MODE","model"))?2:1);
         HashSet<String> used=new HashSet<>();
         LinkedHashMap<Integer,String> chosen=new LinkedHashMap<>();
+        boolean juflowToolProbeDone=false;
         for(int seat=first;seat<=6;seat++) {
             // Explicit caller overrides remain authoritative; never silently replace them.
             String override=System.getenv("AVALON_SEAT_"+seat+"_MODEL");
@@ -78,6 +92,33 @@ public final class GoPreflight {
                         System.err.printf("FAIL seat %d model %s outcome=usage_unknown_after_success (see private audit JSONL)%n",seat,candidate);
                         ok=false;
                         break;
+                    }
+                    if(gateway.fallbackRequested() && !juflowToolProbeDone){
+                        if(!gateway.fallbackEnabled()){
+                            System.err.println("FAIL: Juflow fallback was requested but its key or endpoint configuration is invalid.");
+                            ok=false;break;
+                        }
+                        String toolProbe=gateway.completeFallbackToolValid(
+                            "你正在执行 API 原生 Tool Calling 能力测试。不要输出普通文本，必须调用指定工具。",
+                            "请调用 propose_team 工具，参数 team 必须为 [1,2]。",
+                            0.0,160,
+                            value->{
+                                Map<?,?> parsed=Json.extractObject(value);
+                                return parsed!=null && GameToolCalling.validArguments(GameToolCalling.PROPOSE,parsed)
+                                    && List.of(1,2).equals(Json.extractSeatList(parsed,"team"));
+                            },
+                            "必须使用原生 propose_team 工具，参数 team=[1,2]。",
+                            GameToolCalling.PROPOSE);
+                        if(toolProbe==null){
+                            System.err.printf("FAIL: Juflow DeepSeek fallback native Tool Calling failed outcome=%s%n",gateway.lastOutcome);
+                            ok=false;break;
+                        }
+                        if(ModelGateway.costGuardEnabled() && !gateway.lastUsageComplete){
+                            System.err.println("FAIL: Juflow fallback tool probe did not report usage; cost-safe preflight refuses live games.");
+                            ok=false;break;
+                        }
+                        System.out.println("OK Juflow DeepSeek fallback (native propose_team Tool Calling and usage verified)");
+                        juflowToolProbeDone=true;
                     }
                     used.add(candidate);chosen.put(seat,candidate);seatOk=true;
                     System.out.printf("OK seat %d model %s (response and usage received)%n",seat,candidate);
@@ -116,6 +157,6 @@ public final class GoPreflight {
                 System.err.println("FAIL: cannot persist model choices: "+e.getClass().getSimpleName());System.exit(5);
             }
         }
-        System.out.println("PREFLIGHT_PASS: all six seats have real text replies; seats 2/6 may share DeepSeek; assignments persisted");
+        System.out.println("PREFLIGHT_PASS: all required seats passed; DeepSeek seats 2/6 share the primary model; Juflow native-tool fallback was verified when enabled; assignments persisted");
     }
 }

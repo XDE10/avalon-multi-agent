@@ -32,6 +32,12 @@ jobs:
           OPENCODE_GO_API_KEY: ''
           GLM_API_KEY: ''
         run: python3 scripts/test_native_tool_http.py
+      - name: DeepSeek Juflow failover and native Tool Calling preflight
+        working-directory: agent-tests
+        env:
+          OPENCODE_GO_API_KEY: ''
+          JUFLOW_API_KEY: ''
+        run: python3 scripts/test_juflow_failover.py
       - name: R12.2 ledger, belief and negotiation regressions
         run: |
           java -cp game/bin avalon.R122EvidenceTests

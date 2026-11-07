@@ -38,5 +38,6 @@ run python3 agent-tests/scripts/test_native_tool_http.py
 run python3 agent-tests/scripts/test_go_preflight_denied.py
 run python3 agent-tests/scripts/test_preflight_429_diagnostics.py
 run python3 agent-tests/scripts/test_audit_physical_http_accounting.py
+run python3 agent-tests/scripts/test_juflow_failover.py
 STATUS=PASS
 echo "PASS: 4,000 complete offline games, 2,000 native Tool Calling fuzz cases, local HTTP tests." | tee -a "$OUT"
