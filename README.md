@@ -39,15 +39,17 @@ Seats **#2 and #6** keep OpenCode Go DeepSeek as primary. When that provider ret
 
 The Juflow overview documents `https://juflowai.com/v1` as the OpenAI Base URL and lists `DeepSeek-V4.1-flash` as a model ID. Native Tool Calling is not assumed from the overview: preflight sends a real `propose_team` function call and refuses live-game admission if Juflow does not return a valid native tool call.
 
-After rotating any key previously pasted into chat, open the Juflow model plaza and read its current input/output rates. Configure the local .env securely from Windows PowerShell:
+After rotating any key previously pasted into chat, configure the local .env securely from Windows PowerShell:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
 ```
 
-The helper prompts for the new API key without echoing it, preserves unrelated .env settings, and writes a local backup. It enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The real key and conservative prices remain in the ignored root `.env`; they are never committed.
+The helper accepts a new API key without echoing it; press Enter to reuse the key already in .env. It preserves unrelated settings, creates a local backup, and enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The real key and prices remain in the ignored root `.env`; they are never committed.
 
-The helper sets a deliberately conservative ceiling of **USD 0.21 input / USD 0.84 output per 1M tokens**. This uses the supplied high-peak post-promotion prices (CNY 1.4 input / CNY 5.6 output) converted at a rounded 0.15 USD/CNY. Off-peak usage will therefore be overestimated rather than undercounted. The runner's preflight checks all six primary seat models plus Juflow native Tool Calling before any game begins.
+The helper sets a deliberately conservative estimate of **USD 0.21 input / USD 0.84 output per 1M tokens**, based on the supplied high-peak post-promotion prices (CNY 1.4 / 5.6) converted at a rounded 0.15 USD/CNY. The hard cost stop is set to `0` as requested, so missing provider usage no longer blocks live-game admission. Known usage is still estimated; reports explicitly flag missing usage and mark totals as lower bounds. Set `AVALON_AUDIT_COST_STOP_USD` to a positive value to re-enable fail-closed budget enforcement.
+
+Seat **#4 uses paid `mimo-v2.6-flash`**. Preflight never silently downgrades this seat to the slower free MiMo or Beam model, and rejects a stale explicit free-model override.
 
 ### Run the project
 
