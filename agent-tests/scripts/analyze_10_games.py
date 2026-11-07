@@ -57,6 +57,12 @@ def analyze(path:Path):
         'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0,
         'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0
     })
+    provider_aggregated=collections.defaultdict(lambda:{
+        'requests':0,'successes':0,'failures':collections.Counter(),'input_tokens':0,
+        'output_tokens':0,'usage_reported_attempts':0,'usage_missing_attempts':0,
+        'native_tool_requests':0,'latencies':[],'nominal_estimated_usd':0.0,
+        'unknown_priced_requests':0,'models':set()
+    })
     physical_count_mismatches=[]
     for g in sorted(i for i in by_game if i>0):
         ev=by_game[g]
@@ -158,6 +164,30 @@ def analyze(path:Path):
                 # A present attempts array is authoritative, including [] for a
                 # locally blocked logical call. Zero-token summary fields are not usage.
                 for attempt in sent_rows:
+                    provider_id=attempt.get('provider','unknown')
+                    provider_model=attempt.get('provider_model') or e.get('effective_model') or e.get('model','unknown')
+                    pa=provider_aggregated[provider_id]
+                    pa['requests']+=1
+                    pa['models'].add(provider_model)
+                    if attempt.get('outcome')=='success':pa['successes']+=1
+                    else:pa['failures'][str(attempt.get('outcome'))]+=1
+                    if attempt.get('native_tool_request'):pa['native_tool_requests']+=1
+                    if isinstance(attempt.get('latency_ms'),(int,float)):
+                        pa['latencies'].append(float(attempt['latency_ms']))
+                    if attempt.get('usage_reported') is True:
+                        pa['usage_reported_attempts']+=1
+                        ai=int(attempt.get('input_tokens',0) or 0)
+                        ao=int(attempt.get('output_tokens',0) or 0)
+                        pa['input_tokens']+=ai;pa['output_tokens']+=ao
+                        if provider_id=='juflow':
+                            ri=attempt.get('input_usd_per_million')
+                            ro=attempt.get('output_usd_per_million')
+                            rate=(float(ri),float(ro)) if isinstance(ri,(int,float)) and isinstance(ro,(int,float)) and ri>0 and ro>0 else None
+                        else:
+                            rate=RATES.get(provider_model)
+                        if rate is None:pa['unknown_priced_requests']+=1
+                        else:pa['nominal_estimated_usd']+=(ai*rate[0]+ao*rate[1])/1_000_000.0
+                    else:pa['usage_missing_attempts']+=1
                     if attempt.get('native_tool_request'):
                         a['native_tool_requests']+=1
                         if str(attempt.get('outcome','')).startswith('tool_'):
@@ -192,6 +222,22 @@ def analyze(path:Path):
                     a['usage_missing_attempts']+=phys
                 if phys>0:
                     a['latencies'].append(float(e.get('latency_ms',0)))
+    provider_stats={}
+    provider_cost=0.0
+    for provider_id,row in provider_aggregated.items():
+        provider_cost+=row['nominal_estimated_usd']
+        provider_stats[provider_id]={
+            'physical_http_requests':row['requests'],'successes':row['successes'],
+            'failures':dict(row['failures']),'models':sorted(row['models']),
+            'input_tokens':row['input_tokens'],'output_tokens':row['output_tokens'],
+            'usage_reported_attempts':row['usage_reported_attempts'],
+            'usage_missing_attempts':row['usage_missing_attempts'],
+            'native_tool_requests':row['native_tool_requests'],
+            'unknown_priced_requests':row['unknown_priced_requests'],
+            'latency_median_ms':round(statistics.median(row['latencies']),1) if row['latencies'] else 0,
+            'nominal_estimated_usd':round(row['nominal_estimated_usd'],6),
+            'cost_estimate_complete':row['usage_missing_attempts']==0 and row['unknown_priced_requests']==0
+        }
     model_stats={}
     cost=0
     total_unknown_usage=0
@@ -303,8 +349,8 @@ def analyze(path:Path):
       'games_full_five_model_script_baseline':sum(x['strict_full_model_game'] and x['seat_1_mode']=='script' for x in per_game),
       'games_mixed_or_failed':sum(not x['strict_full_model_game'] for x in per_game),
       'games_all_mock_success':sum(x['all_mock_success'] for x in per_game),
-      'model_stats':model_stats,'nominal_total_estimated_usd':round(cost,5),
-      'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models),
+      'model_stats':model_stats,'provider_stats':provider_stats,'nominal_total_estimated_usd':round(cost+preflight_cost,5),
+      'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models) or any(v['unknown_priced_requests']>0 for v in provider_stats.values()),
       'models_without_reference_rate':unknown_priced_models,
       'physical_requests_with_unknown_usage':total_unknown_usage,
       'audit_physical_count_mismatches':physical_count_mismatches,
