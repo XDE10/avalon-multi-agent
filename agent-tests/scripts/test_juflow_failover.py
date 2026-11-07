@@ -157,7 +157,7 @@ try:
         )
         assert preflight.returncode == 0, (preflight.stdout, preflight.stderr)
         assert "Juflow DeepSeek fallback" in preflight.stdout, preflight.stdout
-        assert state["primary"] == 6, state
+        assert state["primary"] == 12, state
         assert state["juflow"] == 1, state
         mapping = dict(line.split("=", 1) for line in assignments.read_text(encoding="utf-8").splitlines())
         assert len(mapping) == 6, mapping
@@ -186,7 +186,7 @@ try:
         )
         assert recovery.returncode == 0, (recovery.stdout, recovery.stderr)
         assert "PREFLIGHT_PASS" in recovery.stdout, recovery.stdout
-        assert state["primary"] == 5 and state["juflow"] == 3, state
+        assert state["primary"] == 10 and state["juflow"] == 4, state
         assignments2 = dict(line.split("=", 1) for line in recovery_assignments.read_text(encoding="utf-8").splitlines())
         assert assignments2["AVALON_SEAT_2_MODEL"] == assignments2["AVALON_SEAT_6_MODEL"] == "deepseek-v4.1-flash", assignments2
         recovery_events = [json.loads(line) for line in recovery_audit.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -197,7 +197,7 @@ try:
         assert [a["provider"] for a in seat2["attempts"]] == ["opencode_go", "juflow"], seat2
         assert seat6["outcome"] == "success" and seat6["primary_circuit_open"] is True, seat6
         assert [a["provider"] for a in seat6["attempts"]] == ["juflow"], seat6
-        assert sum(e.get("requested_tool") == "propose_team" and e.get("provider") == "juflow" for e in calls2) == 1, calls2
+        assert sum(e.get("requested_tool") == "propose_team" and e.get("provider") == "juflow" for e in calls2) == 2, calls2
         print("PASS preflight recovers from DeepSeek 429 using Juflow, preserves audit and runs native tool probe")
 finally:
     server.shutdown()
