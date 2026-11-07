@@ -7,15 +7,15 @@ public final class JuflowFallbackHarness {
     private static String call(int seat) {
         ModelGateway gateway=new ModelGateway(seat);
         return gateway.completeToolValid(
-            "你正在测试阿瓦隆原生工具调用。必须调用 propose_team。",
-            "请调用 propose_team，参数 team=[2,3]。",
+            GameToolCalling.actionDirective(GameToolCalling.PROPOSE),
+            "请提交一支预检队伍，席位必须为 #2 和 #3。",
             0.0,160,
             candidate->{
                 Map<?,?> parsed=Json.extractObject(candidate);
                 return parsed!=null && GameToolCalling.validArguments(GameToolCalling.PROPOSE,parsed)
                     && java.util.List.of(2,3).equals(Json.extractSeatList(parsed,"team"));
             },
-            "必须调用 propose_team 并提交 team=[2,3]。",
+            "team 必须恰好为 [2,3]。",
             GameToolCalling.PROPOSE);
     }
     public static void main(String[] args) {
