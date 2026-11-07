@@ -11,7 +11,7 @@ if (Test-Path -LiteralPath $envFile) {
         }
         $key = $Matches[1]
         $value = $Matches[2].Trim()
-        if ($key -notmatch '^(OPENCODE_GO_API_KEY|GLM_API_KEY|GLM_MODEL|GLM_ENDPOINT|AVALON_[A-Za-z0-9_]+)$') {
+        if ($key -notmatch '^(OPENCODE_GO_[A-Za-z0-9_]+|GLM_API_KEY|GLM_MODEL|GLM_ENDPOINT|AVALON_[A-Za-z0-9_]+)$') {
             throw "Unsupported .env variable '$key' at line $lineNumber"
         }
         if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) {
