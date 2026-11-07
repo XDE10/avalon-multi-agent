@@ -57,7 +57,7 @@ public final class ToolCallingTests {
                 check(!GameToolCalling.extract(wrongTerminal,f,name).success(),"non-tool terminal reason denied "+f);
             }
         }
-        Map<String,Object> incompleteCall=response(GameToolCalling.VOTE,"{\\"approve\\":true}",ModelGateway.ApiFamily.OPENAI_RESPONSES);
+        Map<String,Object> incompleteCall=response(GameToolCalling.VOTE,"{\"approve\":true}",ModelGateway.ApiFamily.OPENAI_RESPONSES);
         @SuppressWarnings("unchecked") List<Object> incompleteOutput=(List<Object>)incompleteCall.get("output");
         @SuppressWarnings("unchecked") Map<String,Object> incompleteItem=(Map<String,Object>)incompleteOutput.get(0);
         incompleteItem.put("status","incomplete");
