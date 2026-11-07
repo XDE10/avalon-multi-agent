@@ -74,7 +74,7 @@ try:
             'timeout_timeout_recover':(3,30,60,'success'),
             'empty':(2,30,60,'success'),
             '429':(2,30,60,'success'),
-            'invalid_vote':(3,60,120,'invalid_schema_or_content'),
+            'invalid_vote':(3,60,120,'tool_invalid_finish_reason'),
         }
         for case in ('usage','http_cap','slow_recover','timeout_timeout_recover','empty','429','429_unknown','deadline','invalid_vote','cost_stop'):
             current.update(scenario=case,requests=0)
