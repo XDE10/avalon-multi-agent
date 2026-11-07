@@ -12,10 +12,13 @@ else
 fi
 if command -v notepad.exe >/dev/null 2>&1; then
     if command -v cygpath >/dev/null 2>&1; then
-        notepad.exe "$(cygpath -w "$TARGET")" >/dev/null 2>&1 &
+        EDITOR_PATH="$(cygpath -w "$TARGET")"
+    elif command -v wslpath >/dev/null 2>&1; then
+        EDITOR_PATH="$(wslpath -w "$TARGET")"
     else
-        notepad.exe "$TARGET" >/dev/null 2>&1 &
+        EDITOR_PATH="$TARGET"
     fi
+    notepad.exe "$EDITOR_PATH" >/dev/null 2>&1 &
     echo "Opened .env in Notepad. Fill OPENCODE_GO_API_KEY and save."
 else
     printf 'Edit this file with your editor: %s\n' "$TARGET"
