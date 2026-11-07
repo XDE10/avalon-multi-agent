@@ -41,6 +41,7 @@ step '[7/9b] API 403 rejection' "$PY" scripts/test_go_preflight_denied.py
 step '[7/9c] Auto model replacement' "$PY" scripts/test_preflight_auto_replacement.py
 step '[7/9d] 429 diagnostics and usage-safe preflight' "$PY" scripts/test_preflight_429_diagnostics.py
 step '[7/9e] physical HTTP audit accounting' "$PY" scripts/test_audit_physical_http_accounting.py
+step '[7/9f] DeepSeek Juflow failover and native Tool Calling preflight' "$PY" scripts/test_juflow_failover.py
 step '[8/9] Python 3.8 grammar check' "$PY" -c 'import ast,glob;[ast.parse(open(n,encoding="utf-8").read(),filename=n,feature_version=(3,8)) for n in glob.glob("scripts/*.py")];print("PASS Python 3.8 syntax grammar")'
 progress '[9/9] OFFLINE REVIEW PASSED: no real provider API called'
 progress "Review saved under: $LOGDIR"
