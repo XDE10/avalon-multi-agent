@@ -152,6 +152,6 @@ public final class GoPreflight {
                 System.err.println("FAIL: cannot persist model choices: "+e.getClass().getSimpleName());System.exit(5);
             }
         }
-        System.out.println("PREFLIGHT_PASS: all six seats have real text replies; seats 2/6 may share DeepSeek; assignments persisted");
+        System.out.println("PREFLIGHT_PASS: all required seats passed; DeepSeek seats 2/6 share the primary model; Juflow native-tool fallback was verified when enabled; assignments persisted");
     }
 }
