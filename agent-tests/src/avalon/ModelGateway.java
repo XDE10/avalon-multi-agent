@@ -434,7 +434,7 @@ final class ModelGateway {
             if(latest.sent){attempts.add(latest.details());accountAttempt(model,latest);}
             else{outcome=latest.outcome;}
 
-            int maxAttempts=preflightMode?2:3;
+            int maxAttempts=preflightMode && toolName==null?2:3;
             while(!"success".equals(latest.outcome) && attempts.size()<maxAttempts &&
                   latest.sent && !Thread.currentThread().isInterrupted() && remainingMillis(deadlineNanos)>1000){
                 if(go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
