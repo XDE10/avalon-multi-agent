@@ -220,7 +220,8 @@ final class ModelGateway {
     }
     boolean enabled(){return !key.isBlank();}
     boolean fallbackEnabled(){return juflowFallbackProvider!=null;}
-    boolean fallbackRequested(){return "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0")) && (seat==2||seat==6) && go;}
+    boolean fallbackRequested(){return "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"))
+        && (seat==2||seat==6) && go && model.toLowerCase(Locale.ROOT).contains("deepseek");}
     boolean fallbackKeyPresent(){return !System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank();}
     boolean fallbackCostRatesConfigured(){return envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0;}
     boolean officialEndpoint(){return official(endpoint);}
