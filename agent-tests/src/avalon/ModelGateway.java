@@ -5,6 +5,7 @@ import java.net.http.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -22,7 +23,8 @@ final class ModelGateway {
     private static final ThreadLocal<Long> ACTION_DEADLINE=new ThreadLocal<>();
     private static final Object COST_LOCK=new Object();
     private static double observedCostUsd=0.0;
-    private static boolean costUsageIncomplete=false;
+    private static final Set<String> UNKNOWN_USAGE_PROVIDERS=ConcurrentHashMap.newKeySet();
+    private static final Set<String> OPEN_PROVIDER_CIRCUITS=ConcurrentHashMap.newKeySet();
     private static boolean costWarned=false;
     static long decisionBudgetMillis(){
         String raw=System.getenv("AVALON_AI_DECISION_TIMEOUT_SECONDS");
@@ -41,7 +43,12 @@ final class ModelGateway {
         try{return Math.max(0,Double.parseDouble(System.getenv().getOrDefault(key,"0")));}
         catch(Exception e){return 0;}
     }
-    private static double[] rates(String model){
+    private static double[] rates(String model,String providerId){
+        if("juflow".equals(providerId)){
+            double input=envUsd("JUFLOW_INPUT_USD_PER_MILLION");
+            double output=envUsd("JUFLOW_OUTPUT_USD_PER_MILLION");
+            return input>0 && output>0?new double[]{input,output}:null;
+        }
         return switch(model){
             case "gpt-6-luna","claude-haiku-5-5" -> new double[]{0.10,0.50};
             case "deepseek-v4.1-flash","minimax-m3" -> new double[]{0.30,1.20};
@@ -58,29 +65,62 @@ final class ModelGateway {
         return thresholdUsd>0 && (observedUsd>=thresholdUsd || (usageIncomplete && !preflight));
     }
     static boolean costGuardEnabled(){return envUsd("AVALON_AUDIT_COST_STOP_USD")>0;}
-    static boolean hasUnknownUsage(){synchronized(COST_LOCK){return costUsageIncomplete;}}
-    private boolean costStopReached(){
+    static boolean hasUnknownUsage(){return !UNKNOWN_USAGE_PROVIDERS.isEmpty();}
+    private boolean costStopReached(String providerId){
         double threshold=envUsd("AVALON_AUDIT_COST_STOP_USD");
         synchronized(COST_LOCK){
-            return shouldBlockForCost(preflightMode,costUsageIncomplete,observedCostUsd,threshold);
+            return threshold>0 && (observedCostUsd>=threshold ||
+                (!preflightMode && UNKNOWN_USAGE_PROVIDERS.contains(providerId)));
         }
     }
-    private static void accountAttempt(String model,Attempt attempt){
-        double[] price=rates(model);
+    private static void accountAttempt(ProviderConfig provider,Attempt attempt){
+        double[] price=rates(provider.model,provider.id);
         boolean warn=false;
         double amount;
         synchronized(COST_LOCK){
-            if(!attempt.usageKnown || price==null){costUsageIncomplete=true;}
+            if(!attempt.usageKnown || price==null){UNKNOWN_USAGE_PROVIDERS.add(provider.id);}
             else observedCostUsd+=(attempt.inTokens*price[0]+attempt.outTokens*price[1])/1_000_000.0;
             amount=observedCostUsd;
             double warning=envUsd("AVALON_AUDIT_COST_WARN_USD");
             if(warning>0 && amount>=warning && !costWarned){costWarned=true;warn=true;}
         }
-        if(warn)AuditLog.record(Map.of("kind","cost_budget_warning","model",model,
+        if(warn)AuditLog.record(Map.of("kind","cost_budget_warning","model",provider.model,"provider",provider.id,
             "estimated_cost_lower_bound_usd",amount,"threshold_usd",envUsd("AVALON_AUDIT_COST_WARN_USD"),
             "message","Nominal estimate based only on provider-reported usage; actual billing may differ"));
     }
 
+    private static final class ProviderConfig {
+        final String id,key,model,endpoint,session;
+        final boolean go;
+        ProviderConfig(String id,String key,String model,String endpoint,boolean go,String session){
+            this.id=id;this.key=key;this.model=model;this.endpoint=endpoint;this.go=go;this.session=session;
+        }
+        String endpointFor(ApiFamily route){
+            if(!go)return endpoint;
+            return goEndpoint(route);
+        }
+    }
+    private static String juflowChatEndpoint(){
+        String base=System.getenv().getOrDefault("JUFLOW_BASE_URL","https://juflowai.com/v1").trim();
+        while(base.endsWith("/"))base=base.substring(0,base.length()-1);
+        return base+"/chat/completions";
+    }
+    private static boolean validJuflowEndpoint(String url){
+        try{
+            URI uri=URI.create(url);
+            if(!"https".equalsIgnoreCase(uri.getScheme()))return "1".equals(System.getenv("AVALON_ALLOW_TEST_ENDPOINT"))
+                && ("http".equalsIgnoreCase(uri.getScheme())||"https".equalsIgnoreCase(uri.getScheme()))
+                && ("127.0.0.1".equalsIgnoreCase(uri.getHost())||"localhost".equalsIgnoreCase(uri.getHost()));
+            return "juflowai.com".equalsIgnoreCase(uri.getHost());
+        }catch(Exception ignored){return false;}
+    }
+    private static String circuitKey(String providerId,String model){return providerId+":"+model.toLowerCase(Locale.ROOT);}
+    private static boolean failoverEligible(String outcome){
+        return "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
+            ||"http_408".equals(outcome)||"http_429".equals(outcome)||"http_500".equals(outcome)
+            ||"http_502".equals(outcome)||"http_503".equals(outcome)||"http_504".equals(outcome)
+            ||"http_524".equals(outcome);
+    }
     private static final Pattern THINK_CLOSED=Pattern.compile("(?is)<think>.*?</think>");
     private static final Pattern ACTION_JSON_KEY=Pattern.compile("\"(?:team|approve|fail|target)\"\\s*:");
 
@@ -91,6 +131,8 @@ final class ModelGateway {
     final boolean go;
     final boolean preflightMode;
     final ApiFamily family;
+    private final ProviderConfig primaryProvider;
+    private final ProviderConfig juflowFallbackProvider;
     private volatile ApiFamily preferredFamily;
     volatile String lastOutcome="not_called";
     volatile boolean lastUsageComplete=false;
@@ -139,6 +181,20 @@ final class ModelGateway {
             endpoint=System.getenv().getOrDefault("GLM_ENDPOINT","https://open.bigmodel.cn/api/paas/v4/chat/completions");
         }
         preferredFamily=family;
+        primaryProvider=new ProviderConfig(go?"opencode_go":"glm",key,model,endpoint,go,session);
+        String fallbackKey=System.getenv().getOrDefault("JUFLOW_API_KEY","");
+        boolean fallbackRequested="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
+        if(fallbackRequested && fallbackKey.isBlank() && (seat==2||seat==6)){
+            System.err.println("WARNING: DeepSeek Juflow fallback is enabled but JUFLOW_API_KEY is missing.");
+        }
+        if(fallbackRequested && !fallbackKey.isBlank() && go && (seat==2||seat==6)
+            && model.toLowerCase(Locale.ROOT).contains("deepseek")){
+            String fbModel=System.getenv().getOrDefault("JUFLOW_DEEPSEEK_MODEL","DeepSeek-V4.1-flash").trim();
+            String fbEndpoint=juflowChatEndpoint();
+            if(!validJuflowEndpoint(fbEndpoint) && !"1".equals(System.getenv("AVALON_ALLOW_TEST_ENDPOINT")))
+                throw new IllegalArgumentException("JUFLOW_BASE_URL must use https://juflowai.com/v1");
+            juflowFallbackProvider=new ProviderConfig("juflow",fallbackKey,fbModel,fbEndpoint,false,session+"-juflow");
+        }else juflowFallbackProvider=null;
         maxCalls=boundedInt(System.getenv().getOrDefault("AVALON_AI_MAX_CALLS_PER_AGENT","80"),80,1,600);
         int baseTimeout=configuredTimeoutSeconds();
         // Give slower flash/reasoning endpoints (like MiMo and DeepSeek) extra headroom in live games
@@ -156,6 +212,10 @@ final class ModelGateway {
         };
     }
     boolean enabled(){return !key.isBlank();}
+    boolean fallbackEnabled(){return juflowFallbackProvider!=null;}
+    boolean fallbackRequested(){return "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0")) && (seat==2||seat==6) && go;}
+    boolean fallbackKeyPresent(){return !System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank();}
+    boolean fallbackCostRatesConfigured(){return envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0;}
     boolean officialEndpoint(){return official(endpoint);}
     static boolean official(String url){
         try{URI uri=URI.create(url);return "https".equalsIgnoreCase(uri.getScheme()) && "opencode.ai".equalsIgnoreCase(uri.getHost());}
@@ -180,6 +240,8 @@ final class ModelGateway {
         boolean sent=false;
         boolean usageKnown=false;
         boolean nativeToolRequest=false;
+        String providerId="";
+        String providerModel="";
         long inTokens=0;
         long outTokens=0;
         Map<String,Object> details(){
@@ -187,6 +249,7 @@ final class ModelGateway {
             m.put("route",route.name());m.put("http_status",status);m.put("outcome",outcome);
             m.put("latency_ms",latencyMs);m.put("request_sent",sent);
             m.put("native_tool_request",nativeToolRequest);
+            m.put("provider",providerId);m.put("provider_model",providerModel);
             m.put("usage_reported",usageKnown);m.put("usage",new LinkedHashMap<>(usage));
             m.put("content_chars",rawContentChars);m.put("reasoning_chars",reasoningChars);
             if(!finishReason.isBlank())m.put("finish_reason",finishReason);
