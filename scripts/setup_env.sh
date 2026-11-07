@@ -10,8 +10,13 @@ else
     chmod 600 "$TARGET" 2>/dev/null || true
     echo "Created local .env from .env.example."
 fi
-if command -v cygpath >/dev/null 2>&1; then
-    printf 'Open it in Notepad: notepad.exe "%s"\n' "$(cygpath -w "$TARGET")"
+if command -v notepad.exe >/dev/null 2>&1; then
+    if command -v cygpath >/dev/null 2>&1; then
+        notepad.exe "$(cygpath -w "$TARGET")" >/dev/null 2>&1 &
+    else
+        notepad.exe "$TARGET" >/dev/null 2>&1 &
+    fi
+    echo "Opened .env in Notepad. Fill OPENCODE_GO_API_KEY and save."
 else
     printf 'Edit this file with your editor: %s\n' "$TARGET"
 fi
