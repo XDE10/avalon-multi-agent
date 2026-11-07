@@ -597,7 +597,8 @@ final class ModelGateway {
             while(!"success".equals(latest.outcome) && attempts.size()<maxAttempts &&
                   latest.sent && !Thread.currentThread().isInterrupted() && remainingMillis(deadlineNanos)>1000){
                 if(activeProvider.go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
-                    ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome))){
+                    ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome)
+                        ||latest.outcome.startsWith("tool_"))){
                     currentRoute=ApiFamily.CHAT_COMPLETIONS;
                     Attempt alt=request(activeProvider,currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,toolName);
                     if("success".equals(alt.outcome)){
