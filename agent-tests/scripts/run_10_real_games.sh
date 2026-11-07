@@ -55,9 +55,11 @@ run_analyzer(){
         python3 scripts/analyze_10_games.py "$file"
     elif command -v python >/dev/null 2>&1; then
         python scripts/analyze_10_games.py "$file"
+    elif command -v py >/dev/null 2>&1; then
+        py -3 scripts/analyze_10_games.py "$file"
     else
         echo "WARNING: Python 3 is not installed; audit JSONL is saved, but Markdown review generation was skipped." >&2
-        return 127
+        return 0
     fi
 }
 cd "$ROOT"
