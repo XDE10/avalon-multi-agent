@@ -119,7 +119,7 @@ final class ModelGateway {
     }
     private static String circuitKey(String providerId,String model){return providerId+":"+model.toLowerCase(Locale.ROOT);}
     private static boolean failoverEligible(String outcome){
-        return "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
+        return (outcome!=null && outcome.startsWith("tool_")) || "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
             ||"http_400".equals(outcome)||"http_404".equals(outcome)
             ||"http_408".equals(outcome)||"http_429".equals(outcome)||"http_500".equals(outcome)
             ||"http_502".equals(outcome)||"http_503".equals(outcome)||"http_504".equals(outcome)
@@ -599,7 +599,7 @@ final class ModelGateway {
                 if(activeProvider.go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
                     ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome))){
                     currentRoute=ApiFamily.CHAT_COMPLETIONS;
-                    Attempt alt=request(activeProvider,currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,activeTool);
+                    Attempt alt=request(activeProvider,currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,toolName);
                     if("success".equals(alt.outcome)){
                         if(validator!=null && !validator.test(alt.text))alt.outcome="invalid_schema_or_content";
                         else if(activeProvider==primaryProvider)preferredFamily=ApiFamily.CHAT_COMPLETIONS;
@@ -639,7 +639,7 @@ final class ModelGateway {
                 int retryTimeout="timeout".equals(prevOutcome)
                     ? Math.min(45,timeout+6) : timeout;
                 double retryTemp=temperature;
-                Attempt retry=request(activeProvider,currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
+                Attempt retry=request(activeProvider,currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,toolName);
                 if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text))
                     retry.outcome="invalid_schema_or_content";
                 if(!retry.sent){
