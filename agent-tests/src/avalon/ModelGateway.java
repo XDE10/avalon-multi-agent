@@ -398,7 +398,12 @@ final class ModelGateway {
     String completeToolValid(String system,String user,double temperature,int maxTokens,
                              Predicate<String> validator,String retryHint,String toolName){
         if(!GameToolCalling.supported(toolName))throw new IllegalArgumentException("Unregistered tool");
-        return completeValidInternal(system,user,temperature,maxTokens,validator,retryHint,toolName);
+        Predicate<String> schemaAndAction = candidate -> {
+            Map<?,?> parsed = Json.extractObject(candidate);
+            return parsed != null && GameToolCalling.validArguments(toolName,parsed)
+                && (validator == null || validator.test(candidate));
+        };
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName);
     }
     private String completeValidInternal(String system,String user,double temperature,int maxTokens,
                          Predicate<String> validator,String retryHint,String toolName){
