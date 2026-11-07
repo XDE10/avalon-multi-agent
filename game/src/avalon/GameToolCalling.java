@@ -96,8 +96,13 @@ final class GameToolCalling {
         } else {
             if(data.get("choices") instanceof List<?> choices && choices.size()==1
                 && choices.get(0) instanceof Map<?,?> choice && choice.get("message") instanceof Map<?,?> msg) {
-                if(msg.get("tool_calls") instanceof List<?> tools)for(Object t:tools)
-                    if(t instanceof Map<?,?> p)calls.add(p);
+                if(msg.get("tool_calls") instanceof List<?> tools){
+                    // Reject malformed or extra invocations rather than silently ignoring
+                    // non-map entries that could hide additional tool actions.
+                    if(tools.size()!=1 || !(tools.get(0) instanceof Map<?,?>))
+                        return error("multiple_or_malformed_tool_calls");
+                    calls.add((Map<?,?>)tools.get(0));
+                }
             }
         }
         if(calls.size()!=1)return error(calls.isEmpty()?"missing_tool_call":"multiple_tool_calls");
