@@ -237,7 +237,7 @@ final class BotAgent {
     }
 
     /** The LLM may propose legal actions, but Java remains the sole authority. */
-    private Map<?,?> decision(String instruction,List<String> publicLog,Predicate<Map<?,?>> validator,String retryHint){
+    private Map<?,?> decision(String action,String instruction,List<String> publicLog,Predicate<Map<?,?>> validator,String retryHint){
         AuditLog.beginAction();
         if(!modelGateway.enabled())return Map.of();
         try{
@@ -248,10 +248,10 @@ final class BotAgent {
                 : personalHistory;
             String user=instruction+"\n"+history+"\n你自己此前的公开表态：\n"+String.join("\n",recentOwn)+
                 "\n你的公开证据笔记：\n"+String.join("\n",evidenceNotes);
-            String value=modelGateway.completeValid(system,user,0.20,320,candidate->{
+            String value=modelGateway.completeToolValid(system,user,0.20,320,candidate->{
                 Map<?,?> parsed=Json.extractObject(candidate);
                 return parsed!=null && !parsed.isEmpty() && (validator==null || validator.test(parsed));
-            },retryHint!=null?retryHint:"刚才输出的 JSON 格式不合法或字段缺失，请严格只输出要求的 JSON 对象。");
+            },retryHint!=null?retryHint:"刚才输出的 JSON 格式不合法或字段缺失，请严格只输出要求的 JSON 对象。",GameToolCalling.nameForAction(action));
             if(value==null){auditInvalidDecision("no_valid_model_response");return Map.of();}
             Map<?,?> map=Json.extractObject(value);
             if(map!=null)return map;
@@ -301,7 +301,7 @@ final class BotAgent {
             "你是队长。当前任务轮次 "+quest+"，必须从这些席位 "+pool+" 中提名恰好 "+size+" 位。" +
             "请结合公开任务结果与嫌疑度选择最符合你阵营利益的队伍（通常应包含你自己 #"+seat+"，好人应避开高嫌疑席位）。" +
             "请输出 {\"team\":[席位编号,...]}。";
-        Map<?,?> answer=decision(prompt,publicHistory,
+        Map<?,?> answer=decision("propose",prompt,publicHistory,
             m -> validateProposedTeam(m,size,pool)!=null,
             "请严格输出 {\"team\":[...]}，数组必须恰好包含 "+size+" 个在 "+pool+" 中互不重复的整数编号。");
         List<Integer> validated = validateProposedTeam(answer, size, pool);
@@ -315,7 +315,7 @@ final class BotAgent {
         String prompt="【队长最终复核】第"+quest+"轮第"+attempt+"次提名；你的初始名单="+original+
             "。现在已经听取全体讨论。可保留原名单，或仅在有实际新证据时调整，不要为了演示强行改选。"+
             "只能从1至6选择恰好 "+size+" 位互不重复的队员。请仅输出 {\"team\":[...],\"reason\":\"一句公开理由\"}。";
-        Map<?,?> answer=decision(prompt,discussion,
+        Map<?,?> answer=decision("review_proposal",prompt,discussion,
             m->validateProposedTeam(m,size,List.of(1,2,3,4,5,6))!=null,
             "必须只输出合法JSON，包含字段 team，恰好 "+size+" 位整数编号。");
         List<Integer> checked=validateProposedTeam(answer,size,List.of(1,2,3,4,5,6));
@@ -380,7 +380,7 @@ final class BotAgent {
             "轮次 "+quest+"，第 "+attempt+" 次提名，队伍席位 "+team+"。队长席位为 #"+leader+"。" +
             "如果你自己是队长，你已公开提出这支队伍，通常应投赞成，除非你能说明充分的反对原因。" +
             "你要对该提名投赞成或反对票，只输出 {\"approve\":true} 或 {\"approve\":false}。";
-        Map<?,?> answer=decision(prompt,publicHistory,
+        Map<?,?> answer=decision("vote",prompt,publicHistory,
             m -> Json.extractBoolean(m,"approve","赞成","反对")!=null,
             "请严格只输出 {\"approve\":true} 或 {\"approve\":false}。");
         Boolean b = Json.extractBoolean(answer,"approve","赞成","反对");
@@ -412,7 +412,7 @@ final class BotAgent {
             tacticalNote +
             (allyOnTeam?"你的邪恶同伴也在队中，考虑是否由一人出失败卡、另一人保留掩护；但你们无法读取对方的秘密选择。":"")+
             "你可以秘密交成功或失败卡。只输出 {\"fail\":true} 或 {\"fail\":false}。";
-        Map<?,?> answer=decision(prompt,publicHistory,
+        Map<?,?> answer=decision("sabotage",prompt,publicHistory,
             m -> Json.extractBoolean(m,"fail","失败","成功")!=null,
             "请严格只输出 {\"fail\":true} 或 {\"fail\":false}。");
         Boolean b = Json.extractBoolean(answer,"fail","失败","成功");
@@ -459,7 +459,7 @@ final class BotAgent {
         String prompt = "你是刺客，正义已完成三次任务成功。你只能在这些合法席位 "+goodCandidates+" 中选择一人刺杀梅林；你不知道真正梅林是谁。" +
             "各候选人精准识破邪恶队伍与发言线索统计：" + String.join("、", clues) + "。" +
             "只输出 {\"target\":席位编号}。";
-        Map<?,?> answer=decision(prompt,publicHistory,
+        Map<?,?> answer=decision("assassinate",prompt,publicHistory,
             m -> {
                 Integer t = Json.extractSeatInt(m.get("target"));
                 return t != null && goodCandidates.contains(t);
