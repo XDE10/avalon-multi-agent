@@ -12,6 +12,7 @@ cat > "$TMP/good.env" <<'EOF'
 OPENCODE_GO_API_KEY="test key with spaces # preserved"
 AVALON_REAL_GAMES=1 # inline comment
 AVALON_NATIVE_TOOL_CALLING=1
+OPENCODE_GO_CHAT_ENDPOINT=https://example.invalid/openai
 GLM_API_KEY='glm-test'
 AVALON_TEST_LITERAL=$(touch SHOULD_NOT_EXIST)
 EOF
@@ -22,6 +23,7 @@ AVALON_ENV_FILE="$TMP/good.env" AVALON_REAL_GAMES=2 bash -c '
   [[ "$OPENCODE_GO_API_KEY" == "test key with spaces # preserved" ]]
   [[ "$AVALON_REAL_GAMES" == "2" ]] # explicit shell env wins over .env
   [[ "$AVALON_NATIVE_TOOL_CALLING" == "1" ]]
+  [[ "$OPENCODE_GO_CHAT_ENDPOINT" == "https://example.invalid/openai" ]]
   [[ "$GLM_API_KEY" == "glm-test" ]]
   expected="\$(touch SHOULD_NOT_EXIST)"
   [[ "$AVALON_TEST_LITERAL" == "$expected" ]]
