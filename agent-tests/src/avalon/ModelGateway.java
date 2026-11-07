@@ -508,8 +508,7 @@ final class ModelGateway {
             return parsed != null && GameToolCalling.validArguments(toolName,parsed)
                 && (validator == null || validator.test(candidate));
         };
-        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,
-            GameToolCalling.retryDirective(toolName,retryHint),toolName,primaryProvider,true);
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName,primaryProvider,true);
     }
     String completeJuflowToolValid(String system,String user,double temperature,int maxTokens,
                                      Predicate<String> validator,String retryHint,String toolName){
@@ -520,8 +519,8 @@ final class ModelGateway {
             return parsed != null && GameToolCalling.validArguments(toolName,parsed)
                 && (validator == null || validator.test(candidate));
         };
-        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,
-            GameToolCalling.retryDirective(toolName,retryHint),toolName,juflowFallbackProvider,false);
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName,
+            juflowFallbackProvider,false);
     }
     private String completeValidInternal(String system,String user,double temperature,int maxTokens,
                          Predicate<String> validator,String retryHint,String toolName){
