@@ -40,7 +40,10 @@ public final class GoPreflight {
         if(System.getenv().getOrDefault("OPENCODE_GO_API_KEY", "").isBlank()) {
             System.err.println("FAIL: OPENCODE_GO_API_KEY is not configured in this process");System.exit(2);
         }
-        boolean fallbackRequested="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
+        boolean fallbackEnabledByConfig="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
+        boolean fallbackRequested=fallbackEnabledByConfig &&
+            (System.getenv().getOrDefault("AVALON_SEAT_2_MODEL",ModelGateway.defaultModel(2)).toLowerCase(Locale.ROOT).contains("deepseek")
+             || System.getenv().getOrDefault("AVALON_SEAT_6_MODEL",ModelGateway.defaultModel(6)).toLowerCase(Locale.ROOT).contains("deepseek"));
         if(fallbackRequested && System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank()){
             System.err.println("FAIL: JUFLOW_API_KEY is required when DeepSeek Juflow fallback is enabled.");
             System.exit(2);
