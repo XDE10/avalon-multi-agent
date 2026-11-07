@@ -39,13 +39,13 @@ Seats **#2 and #6** keep OpenCode Go DeepSeek as primary. When that provider ret
 
 The Juflow overview documents `https://juflowai.com/v1` as the OpenAI Base URL and lists `DeepSeek-V4.1-flash` as a model ID. Native Tool Calling is not assumed from the overview: preflight sends a real `propose_team` function call and refuses live-game admission if Juflow does not return a valid native tool call.
 
-Juflow credential setup is a **one-time operation**, not part of normal game startup. The helper first reuses `JUFLOW_API_KEY` from the current process environment, then the repository-root `.env`; it asks for a key only if neither source has one. When setup is needed, run this once from WSL Ubuntu:
+Juflow credential setup is a **one-time operation**, not part of normal game startup. Because a key was previously exposed in chat, first rotate it in the Juflow console. Then run this once from WSL Ubuntu:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
+```bash
+bash scripts/configure_juflow_fallback.sh
 ```
 
-It preserves unrelated settings, creates a local backup, and enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The key is stored only in the Git-ignored root `.env`; it is never printed or committed. **Do not run this helper before every game.**
+The helper asks for the **newly rotated** key with hidden terminal input, updates the repository-root `.env` atomically, creates a local `.env.backup`, and enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. It never prints the key. `.env` and `.env.backup` are Git-ignored. **Do not run this helper before every game.**
 
 The helper sets a deliberately conservative estimate of **USD 0.21 input / USD 0.84 output per 1M tokens**, based on the supplied high-peak post-promotion prices (CNY 1.4 / 5.6) converted at a rounded 0.15 USD/CNY. The hard cost stop is set to `0` as requested, so missing provider usage no longer blocks live-game admission. Known usage is still estimated; reports explicitly flag missing usage and mark totals as lower bounds. Set `AVALON_AUDIT_COST_STOP_USD` to a positive value to re-enable fail-closed budget enforcement.
 
