@@ -66,7 +66,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 call = {"type": "tool_use", "name": name, "input": arguments, "id": "tool_one"}
                 response = {"stop_reason": "tool_use",
                             "content": [call, dict(call)] if scenario == "multiple" else [call]}
-                if scenario == "bad_stop_reason":
+                if scenario == "anthropic_tool_protocol_fallback":
                     response["stop_reason"] = "end_turn"
             else:
                 call = {"type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
@@ -115,7 +115,7 @@ def run_test():
     scenarios = [
         "success", "wrong_name", "bad_type", "multiple", "forbidden",
         "unsupported_native", "bad_finish_reason", "missing_finish_reason",
-        "bad_stop_reason", "incomplete_response", "incomplete_call"
+        "anthropic_tool_protocol_fallback", "incomplete_response", "incomplete_call"
     ]
     try:
         for model, family in MODELS:
@@ -127,12 +127,12 @@ def run_test():
                     continue
                 if scenario == "missing_finish_reason" and family != "chat":
                     continue
-                if scenario == "bad_stop_reason" and family != "messages":
+                if scenario == "anthropic_tool_protocol_fallback" and family != "messages":
                     continue
                 if scenario in ("incomplete_response", "incomplete_call") and family != "responses":
                     continue
                 server.scenario = scenario
-                expected = scenario == "success"
+                expected = scenario in ("success", "anthropic_tool_protocol_fallback")
                 result = subprocess.run(
                     ["java", "-cp", str(ROOT / "bin"), "avalon.NativeToolHttpProbe",
                      model, "cast_vote", str(expected).lower()],
