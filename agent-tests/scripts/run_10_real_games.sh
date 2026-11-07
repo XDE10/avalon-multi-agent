@@ -48,14 +48,33 @@ export AVALON_AI_DECISION_TIMEOUT_SECONDS="${AVALON_AI_DECISION_TIMEOUT_SECONDS:
 # export AVALON_AUDIT_COST_STOP_USD=2.00  # unknown usage fails closed when enabled
 export AVALON_AI_MAX_CALLS_PER_AGENT="${AVALON_AI_MAX_CALLS_PER_AGENT:-100}"
 export AVALON_REAL_AUDIT_MAX_TOTAL_CALLS="${AVALON_REAL_AUDIT_MAX_TOTAL_CALLS:-1500}"
+
+run_analyzer(){
+    local file="$1"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 scripts/analyze_10_games.py "$file"
+    elif command -v python >/dev/null 2>&1; then
+        python scripts/analyze_10_games.py "$file"
+    else
+        echo "WARNING: Python 3 is not installed; audit JSONL is saved, but Markdown review generation was skipped." >&2
+        return 127
+    fi
+}
 cd "$ROOT"
 # Chinese filenames in audit paths require a UTF-8 locale on Linux/WSL.
 if locale -a 2>/dev/null | grep -qi '^C\.utf8$\|^C\.UTF-8$'; then export LC_ALL=C.UTF-8; fi
 bash scripts/build.sh
-printf '\n[1/3] Go API model preflight (six models by default); fail fast on rejected key/403/429/network errors.\n'
-if ! java -Dfile.encoding=UTF-8 -Djava.io.tmpdir="$ROOT/runtime" -cp bin avalon.GoPreflight; then
-   printf '\nPreflight FAILED. No live games were run. Read %s for error types.\n' "$AVALON_AUDIT_FILE" >&2
-   if command -v python3 >/dev/null 2>&1; then python3 scripts/analyze_10_games.py "$AVALON_AUDIT_FILE" || true; else python scripts/analyze_10_games.py "$AVALON_AUDIT_FILE" || true; fi
+printf '\n[1/3] Go API model preflight (six seats); each seat is checked even if another model fails. No live game starts unless every required model passes.\n'
+set +e
+java -Dfile.encoding=UTF-8 -Djava.io.tmpdir="$ROOT/runtime" -cp bin avalon.GoPreflight 2>&1 \
+    | tee "$AUDIT_DIR/preflight.log" "$ROOT/logs/latest_preflight.log"
+preflight_code=${PIPESTATUS[0]}
+set -e
+if [[ $preflight_code -ne 0 ]]; then
+   printf '\nPreflight FAILED (exit %s). No live games were run. Audit: %s\n' "$preflight_code" "$AVALON_AUDIT_FILE" >&2
+   run_analyzer "$AVALON_AUDIT_FILE" || true
+   if [[ -f "$AUDIT_DIR/review.md" ]]; then cp -f "$AUDIT_DIR/review.md" "$ROOT/logs/latest_review.md"; fi
+   if [[ -f "$AUDIT_DIR/summary.json" ]]; then cp -f "$AUDIT_DIR/summary.json" "$ROOT/logs/latest_summary.json"; fi
    exit 3
 fi
 # Pass exact preflight assignments into the actual game JVM; no eval/source of arbitrary content.
@@ -80,7 +99,7 @@ code=${PIPESTATUS[0]}
 set -e
 if [[ $code -ne 0 ]]; then printf 'Runner stopped with exit code %s; inspect logs.\n' "$code" >&2; fi
 printf '\n[3/3] Review model success, retry recovery, fallback, latency, tokens, and each game.\n'
-if command -v python3 >/dev/null 2>&1; then python3 scripts/analyze_10_games.py "$AVALON_AUDIT_FILE"; else python scripts/analyze_10_games.py "$AVALON_AUDIT_FILE"; fi
+run_analyzer "$AVALON_AUDIT_FILE"
 if [[ -f "$AUDIT_DIR/review.md" ]]; then cp -f "$AUDIT_DIR/review.md" "$ROOT/logs/latest_review.md" 2>/dev/null || true; fi
 if [[ -f "$AUDIT_DIR/summary.json" ]]; then cp -f "$AUDIT_DIR/summary.json" "$ROOT/logs/latest_summary.json" 2>/dev/null || true; fi
 printf '\nPrivate audit directory: %s\n' "$AUDIT_DIR"
