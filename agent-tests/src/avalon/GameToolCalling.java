@@ -116,6 +116,8 @@ final class GameToolCalling {
         } else if(call.get("function") instanceof Map<?,?> function) {
             actual=String.valueOf(function.get("name"));raw=function.get("arguments");
         } else return error("invalid_tool_call");
+        if(family==ModelGateway.ApiFamily.CHAT_COMPLETIONS && !"function".equals(call.get("type")))
+            return error("invalid_tool_type");
         if(!expectedName.equals(actual))return error("tool_name_mismatch");
         Object args=raw;
         if(args instanceof String serialized){
