@@ -20,6 +20,27 @@ RATES={
  'mimo-v2.6-pro':(.435,.87),
  'minimax-m3.1-flash':(.30,1.20),
 }
+def sent_attempts(event):
+    """Return sent HTTP attempts, or None for legacy rows without attempt detail."""
+    rows=event.get('attempts')
+    if not isinstance(rows,list):
+        return None
+    return [a for a in rows if isinstance(a,dict) and a.get('request_sent',True) is not False]
+
+def physical_request_count(event):
+    rows=sent_attempts(event)
+    if rows is not None:
+        return len(rows)
+    raw=event.get('physical_http_requests')
+    if isinstance(raw,(int,float)):
+        return max(0,int(raw))
+    # Older events without request-level detail: a logical call may have been
+    # blocked locally before HTTP. Never invent one HTTP request for that case.
+    if event.get('outcome') in ('cost_budget_stop_or_usage_unknown','not_configured',
+                                'quota_calls_exhausted','deadline_exhausted'):
+        return 0
+    return 1 if event.get('http_status',0) not in (0,None) else 0
+
 def analyze(path:Path):
     events=[]
     for line in path.read_text(encoding='utf-8').splitlines():
@@ -51,7 +72,8 @@ def analyze(path:Path):
         actions=[e for e in ev if e.get('kind')=='game_action']
         ends=[e for e in ev if e.get('kind')=='game_end']
         failures=[e for e in calls if e.get('outcome')!='success']
-        recovered=[e for e in calls if e.get('outcome')=='success' and int(e.get('physical_http_requests',1) or 1)>1]
+        call_http_counts={id(e):physical_request_count(e) for e in calls}
+        recovered=[e for e in calls if e.get('outcome')=='success' and call_http_counts[id(e)]>1]
         participants={e['model'] for e in calls if e.get('outcome')=='success'}
         mode=next((e.get('seat_1_mode') for e in ev if e.get('kind')=='game_start'),'script')
         by_seat={e.get('seat'):e.get('model') for e in calls if e.get('seat') in (1,2,3,4,5,6)}
@@ -70,22 +92,28 @@ def analyze(path:Path):
         all_mock_success=complete and not official_calls and not failures and not fallbacks and seat_coverage and stable_assignments and participants==required
         texts=[m.get('text','') for e in actions for m in e.get('new_messages',[]) if isinstance(m,dict) and (mode=='model' or m.get('seat')!=1)]
         generic=len({x.strip() for x in texts})/len(texts) if texts else 0
-        known_debugs=[t for t in texts if re.search(r'\{\s*\d+\s*=|\[[1-6],\s*[1-6]\]|\btrue\b|\bfalse\b',t)]
+        known_debugs=[t for t in texts if re.search(r'\\{\\s*\\d+\\s*=|\\[[1-6],\\s*[1-6]\\]|\\btrue\\b|\\bfalse\\b',t)]
         interactive_hits=sum(1 for t in texts if re.search(r'#[1-6]|张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇|队长|上一轮|上轮|提名|票型',t))
         complete_punct=sum(1 for t in texts if t.strip() and t.strip()[-1] in '。！？!?…~”’」』）)')
+        guard_blocked=[e for e in calls if e.get('outcome')=='cost_budget_stop_or_usage_unknown']
+        guard_blocked_without_http=[e for e in guard_blocked if call_http_counts[id(e)]==0]
+        guard_blocked_after_http=[e for e in guard_blocked if call_http_counts[id(e)]>0]
         per_game.append({
            'game':g,'completed':complete,'seat_1_mode':mode,'model_count_required':len(required),
            'strict_full_model_game':strict_live,'all_mock_success':all_mock_success,
            'winner':ends[0].get('winner') if ends else None,
            'human_role':ends[0].get('human_role') if ends else None,
            'actions':len(actions),'model_calls':len(calls),'model_success':len(calls)-len(failures),
-           'physical_http_requests':sum(int(c.get('physical_http_requests',1) or 0) for c in calls),
+           'physical_http_requests':sum(call_http_counts.values()),
            'model_recovered_by_retry':len(recovered),
-            'native_tool_decisions':sum(bool(e.get('requested_tool')) for e in calls),
-            'native_tool_http_requests':sum(sum(bool(a.get('native_tool_request'))
-                for a in (e.get('attempts') or []) if isinstance(a,dict)) for e in calls),
-            'native_protocol_fallbacks':sum(bool((e.get('usage') or {}).get('native_to_legacy_protocol_fallback'))
-                for e in calls),
+           'cost_guard_blocked_calls':len(guard_blocked),
+           'cost_guard_blocked_without_http':len(guard_blocked_without_http),
+           'cost_guard_blocked_after_http':len(guard_blocked_after_http),
+           'native_tool_decisions':sum(bool(e.get('requested_tool')) for e in calls),
+           'native_tool_http_requests':sum(sum(bool(a.get('native_tool_request'))
+               for a in (sent_attempts(e) or []) if isinstance(a,dict)) for e in calls),
+           'native_protocol_fallbacks':sum(bool((e.get('usage') or {}).get('native_to_legacy_protocol_fallback'))
+               for e in calls),
            'model_fail':len(failures),'agent_fallback':len(fallbacks),
            'validation_failure_events':len(validation_failures),
            'raw_fallback_events':len(raw_fallbacks),
@@ -102,17 +130,24 @@ def analyze(path:Path):
             a['attempts']+=1
             if (e.get('usage') or {}).get('native_to_legacy_protocol_fallback'):
                 a['native_to_legacy_decisions']+=1
-            phys=int(e.get('physical_http_requests',1) or 1)
+            sent_rows=sent_attempts(e)
+            if sent_rows is not None:
+                phys=len(sent_rows)
+            else:
+                phys=physical_request_count(e)
             a['physical_requests']+=phys
             if e.get('outcome')=='success':
                 a['successes']+=1
                 if phys>1:a['recovered_via_retry']+=1
             else:a['failures'][str(e.get('outcome'))]+=1
-            attempt_rows=e.get('attempts')
-            if isinstance(attempt_rows,list) and attempt_rows and any('usage_reported' in x for x in attempt_rows if isinstance(x,dict)):
-                # R12.1: sum every physical HTTP response, including errors and retries.
-                for attempt in attempt_rows:
-                    if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:continue
+            if e.get('outcome')=='cost_budget_stop_or_usage_unknown':
+                a['cost_guard_blocked_calls']+=1
+                if phys==0:a['cost_guard_blocked_without_http']+=1
+                else:a['cost_guard_blocked_after_http']+=1
+            if sent_rows is not None:
+                # A present attempts array is authoritative, including [] for a
+                # locally blocked logical call. Zero-token summary fields are not usage.
+                for attempt in sent_rows:
                     if attempt.get('native_tool_request'):
                         a['native_tool_requests']+=1
                         if str(attempt.get('outcome','')).startswith('tool_'):
@@ -128,21 +163,25 @@ def analyze(path:Path):
                             a['reported_allowance'].append(raw.get('opencode_allowance'))
                     else:
                         a['usage_missing_attempts']+=1
+                    if isinstance(attempt.get('latency_ms'),(int,float)):
+                        a['latencies'].append(float(attempt['latency_ms']))
             else:
-                # R12 and earlier: only final HTTP response usage was retained.
-                # Mark earlier attempts as UNKNOWN, never misrepresent their cost as $0.
+                # Legacy rows have no per-attempt detail. Only infer usage when at
+                # least one HTTP request is known to have been sent.
                 usage=e.get('usage',{})
-                unknown=max(0,phys-1)
-                if isinstance(usage,dict) and any(k in usage for k in ('prompt_tokens','input_tokens')):
+                has_usage=phys>0 and isinstance(usage,dict) and any(
+                    k in usage for k in ('prompt_tokens','input_tokens'))
+                if has_usage:
                     a['usage_reported_attempts']+=1
                     a['in_tokens']+=int(usage.get('prompt_tokens',usage.get('input_tokens',0)) or 0)
                     a['out_tokens']+=int(usage.get('completion_tokens',usage.get('output_tokens',0)) or 0)
                     if usage.get('opencode_allowance') is not None:
                         a['reported_allowance'].append(usage.get('opencode_allowance'))
+                    a['usage_missing_attempts']+=max(0,phys-1)
                 else:
-                    unknown+=1
-                a['usage_missing_attempts']+=unknown
-            a['latencies'].append(float(e.get('latency_ms',0)))
+                    a['usage_missing_attempts']+=phys
+                if phys>0:
+                    a['latencies'].append(float(e.get('latency_ms',0)))
     model_stats={}
     cost=0
     total_unknown_usage=0
