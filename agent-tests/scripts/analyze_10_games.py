@@ -285,10 +285,13 @@ def analyze(path:Path):
     preflight_distinct=all(len(seats)==1 or (m=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
                            for m,seats in preflight_models.items())
     preflight_coverage=set(preflight_by_seat)==(set(range(1,7)) if required_preflight==6 else set(range(2,7)))
+    preflight_cost_safe=(preflight_unknown_usage==0 and bool(preflight_by_seat)
+                         and all(e.get('usage_complete') is True for e in successful_last))
     result={
       'disclaimer':'Six independent agents may use five model IDs because seats 2/6 share DeepSeek. Seat #1 is simulated, not a human. All-live requires zero model errors and zero agent fallbacks.',
       'preflight_calls':len(preflight),'preflight_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is True for e in successful_last),
       'preflight_mock_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is False for e in successful_last),
+      'preflight_cost_safe':preflight_cost_safe,
       'preflight_input_tokens':preflight_input_tokens,
       'preflight_output_tokens':preflight_output_tokens,
       'preflight_usage_unknown_attempts':preflight_unknown_usage,
@@ -312,6 +315,7 @@ def analyze(path:Path):
            f'- 本地模拟 API 预检：{"通过" if result["preflight_mock_pass"] else "不适用或未通过"}',
             f'- 预检已知 Token 估算：${preflight_cost:.5f}；用量未知 HTTP：{preflight_unknown_usage} 次',
             f'- 预检 Token：输入 {preflight_input_tokens} / 输出 {preflight_output_tokens}',
+             f'- 预检费用记录完整：{"是" if preflight_cost_safe else "否（启用费用保护时应阻止正式游戏）"}',
            f'- 已完赛：{result["games_completed"]} / {result["games_started"]}',
            f'- 六模型严格全在线（仅官方 HTTPS 端点）：{result["games_full_six_model"]} 局',
            f'- 五模型+脚本对照组严格在线：{result["games_full_five_model_script_baseline"]} 局',
