@@ -42,7 +42,7 @@ The Juflow overview documents `https://juflowai.com/v1` as the OpenAI Base URL a
 After rotating any key previously pasted into chat, open the Juflow model plaza and read its current input/output rates. Configure the local .env securely from Windows PowerShell:
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
 ```
 
 The helper prompts for the new API key without echoing it, asks for the model-plaza rates in USD per million tokens, preserves unrelated .env settings, and writes a local backup. It enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The real key and prices remain in the ignored root `.env`; they are never committed.
