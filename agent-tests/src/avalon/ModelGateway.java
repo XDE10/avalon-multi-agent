@@ -166,12 +166,14 @@ final class ModelGateway {
         long latencyMs;
         boolean sent=false;
         boolean usageKnown=false;
+        boolean nativeToolRequest=false;
         long inTokens=0;
         long outTokens=0;
         Map<String,Object> details(){
             Map<String,Object> m=new LinkedHashMap<>();
             m.put("route",route.name());m.put("http_status",status);m.put("outcome",outcome);
             m.put("latency_ms",latencyMs);m.put("request_sent",sent);
+            m.put("native_tool_request",nativeToolRequest);
             m.put("usage_reported",usageKnown);m.put("usage",new LinkedHashMap<>(usage));
             m.put("content_chars",rawContentChars);m.put("reasoning_chars",reasoningChars);
             if(!finishReason.isBlank())m.put("finish_reason",finishReason);
@@ -229,7 +231,7 @@ final class ModelGateway {
         }
         return "";
     }
-    private Attempt request(ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos){
+    private Attempt request(ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos,String toolName){
         Attempt a=new Attempt();a.route=route;a.url=go?goEndpoint(route):endpoint;
         long attemptStarted=System.nanoTime();
         boolean expectActionJson=ACTION_JSON_KEY.matcher(user).find() || system.contains("合法 JSON 对象");
@@ -241,16 +243,24 @@ final class ModelGateway {
             if(go && model.toLowerCase(Locale.ROOT).contains("deepseek"))
                 effectiveMaxTokens=Math.max(effectiveMaxTokens,boundedInt(System.getenv().getOrDefault("AVALON_DEEPSEEK_MIN_OUTPUT_TOKENS","640"),640,384,1024));
             final String payload;
+            String mode=System.getenv().getOrDefault("AVALON_NATIVE_TOOL_CALLING","auto");
+            boolean nativeTool=toolName!=null && ("1".equals(mode)
+                || (!"0".equals(mode) && !"false".equalsIgnoreCase(mode)
+                    && go && official(goEndpoint(route))));
+            a.nativeToolRequest=nativeTool;
+            Map<String,Object> body;
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
-                payload=Json.stringify(Map.of("model",model,"system",system,
+                body=new LinkedHashMap<>(Map.of("model",model,"system",system,
                     "messages",List.of(Map.of("role","user","content",user)),"max_tokens",effectiveMaxTokens));
             }else if(route==ApiFamily.OPENAI_RESPONSES){
-                payload=Json.stringify(Map.of("model",model,"instructions",system,"input",user,
+                body=new LinkedHashMap<>(Map.of("model",model,"instructions",system,"input",user,
                     "max_output_tokens",effectiveMaxTokens));
             }else{
-                payload=Json.stringify(Map.of("model",model,"messages",List.of(Map.of("role","system","content",system),
-                    " role".trim().isEmpty()?Map.of():Map.of("role","user","content",user)),"temperature",temperature,"max_tokens",effectiveMaxTokens));
+                body=new LinkedHashMap<>(Map.of("model",model,"messages",List.of(Map.of("role","system","content",system),
+                    Map.of("role","user","content",user)),"temperature",temperature,"max_tokens",effectiveMaxTokens));
             }
+            if(nativeTool)GameToolCalling.attach(body,route,toolName);
+            payload=Json.stringify(body);
             HttpRequest.Builder builder=HttpRequest.newBuilder(URI.create(a.url))
                 .header("Authorization","Bearer "+key)
                 .header("Content-Type","application/json")
@@ -284,6 +294,14 @@ final class ModelGateway {
             if(data.get("opencode") instanceof Map<?,?> opencode){
                 for(var e:opencode.entrySet())if(e.getKey() instanceof String k &&
                     ("allowance".equals(k)||"cost".equals(k)))a.usage.put("opencode_"+k,e.getValue());
+            }
+            if(nativeTool){
+                GameToolCalling.Result tool=GameToolCalling.extract(data,route,toolName);
+                a.text=tool.json();
+                a.outcome=tool.success()?"success":"tool_"+tool.error();
+                a.finishReason="native_tool_call";
+                a.rawContentChars=a.text==null?0:a.text.length();
+                return a;
             }
             StringBuilder text=new StringBuilder();
             StringBuilder reasoningFallback=new StringBuilder();
@@ -345,7 +363,8 @@ final class ModelGateway {
         if(preflight){
             return "empty_or_unrecognized_output".equals(outcome);
         }
-        return "empty_or_unrecognized_output".equals(outcome) ||
+        return outcome.startsWith("tool_") ||
+               "empty_or_unrecognized_output".equals(outcome) ||
                "invalid_schema_or_content".equals(outcome) ||
                "timeout".equals(outcome) ||
                "io_error".equals(outcome) ||
@@ -374,6 +393,15 @@ final class ModelGateway {
 
     String completeValid(String system,String user,double temperature,int maxTokens,
                          Predicate<String> validator,String retryHint){
+        return completeValidInternal(system,user,temperature,maxTokens,validator,retryHint,null);
+    }
+    String completeToolValid(String system,String user,double temperature,int maxTokens,
+                             Predicate<String> validator,String retryHint,String toolName){
+        if(!GameToolCalling.supported(toolName))throw new IllegalArgumentException("Unregistered tool");
+        return completeValidInternal(system,user,temperature,maxTokens,validator,retryHint,toolName);
+    }
+    private String completeValidInternal(String system,String user,double temperature,int maxTokens,
+                         Predicate<String> validator,String retryHint,String toolName){
         int call=calls.incrementAndGet();
         long started=System.nanoTime();
         String outcome="error";
@@ -392,7 +420,9 @@ final class ModelGateway {
         else if(call>maxCalls)outcome="quota_calls_exhausted";
         else{
             ApiFamily currentRoute=preferredFamily;
-            Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos);
+            String activeTool=toolName;
+            boolean protocolFallback=false;
+            Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
             if("success".equals(latest.outcome) && validator!=null && !validator.test(latest.text)){
                 latest.outcome="invalid_schema_or_content";
             }
@@ -405,7 +435,7 @@ final class ModelGateway {
                 if(go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
                     ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome))){
                     currentRoute=ApiFamily.CHAT_COMPLETIONS;
-                    Attempt alt=request(currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos);
+                    Attempt alt=request(currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,activeTool);
                     if("success".equals(alt.outcome)){
                         if(validator!=null && !validator.test(alt.text))alt.outcome="invalid_schema_or_content";
                         else preferredFamily=ApiFamily.CHAT_COMPLETIONS;
@@ -415,7 +445,12 @@ final class ModelGateway {
                     latest=alt;
                     continue;
                 }
-                if(!isRetryableOutcome(latest.outcome,preflightMode))break;
+                // Some OpenAI-compatible gateways do not support native tools for every model.
+                // Retry as legacy structured JSON only after an explicit 400 protocol rejection;
+                // keep every action subject to the same Java validator and the same deadline.
+                if("http_400".equals(latest.outcome) && activeTool!=null){
+                    activeTool=null;protocolFallback=true;
+                }else if(!isRetryableOutcome(latest.outcome,preflightMode))break;
 
                 String prevOutcome=latest.outcome;
                 if("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome)||prevOutcome.startsWith("http_5")||"http_429".equals(prevOutcome)){
@@ -441,7 +476,7 @@ final class ModelGateway {
                 double retryTemp="invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && retryHint.contains("重复")
                     ? Math.min(0.92,temperature+0.12) : temperature;
 
-                Attempt retry=request(currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos);
+                Attempt retry=request(currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
                 if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text)){
                     retry.outcome="invalid_schema_or_content";
                 }
@@ -461,11 +496,13 @@ final class ModelGateway {
                 }else unknownUsage++;
             }
             usage.put("input_tokens",inTotal);usage.put("output_tokens",outTotal);
+            usage.put("native_to_legacy_protocol_fallback",protocolFallback);
             usage.put("usage_reported_attempts",knownUsage);usage.put("usage_missing_attempts",unknownUsage);
             effectiveRoute=latest.route.name();actualOfficial=official(latest.url);
         }
         LinkedHashMap<String,Object> entry=new LinkedHashMap<>();
         entry.put("kind","model_call");entry.put("seat",seat);entry.put("model",model);
+        if(toolName!=null)entry.put("requested_tool",toolName);
         entry.put("family",family.name());entry.put("effective_family",effectiveRoute);
         entry.put("session",session);entry.put("call_index",call);
         entry.put("endpoint_official",actualOfficial);
