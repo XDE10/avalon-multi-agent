@@ -65,6 +65,9 @@ final class ModelGateway {
         return thresholdUsd>0 && (observedUsd>=thresholdUsd || (usageIncomplete && !preflight));
     }
     static boolean costGuardEnabled(){return envUsd("AVALON_AUDIT_COST_STOP_USD")>0;}
+    static boolean juflowCostRatesConfigured(){
+        return envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0;
+    }
     static boolean hasUnknownUsage(){return !UNKNOWN_USAGE_PROVIDERS.isEmpty();}
     private boolean costStopReached(String providerId){
         double threshold=envUsd("AVALON_AUDIT_COST_STOP_USD");
