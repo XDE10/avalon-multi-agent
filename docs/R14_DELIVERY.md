@@ -6,7 +6,7 @@ Java 17 阿瓦隆多智能体非对称信息博弈：裁判驱动六 Agent 独�
 
 ## 工作目录与安全
 
-Windows 工作根目录为 D:\Avalon\avalon-multi-agent。生成的报告、日志、临时文件、备份都应留在本项目及子工程根目录的 reports/ logs/ runtime/ backups/ 内，并受 Git 忽略；不写系统盘个人目录。不提交私密对局记录、API Key、.env 或旧压缩包。曾在聊天中粘贴的 OpenCode Go Key 必须到服务商后台轮换，新的仅在本地通过隐藏输入配置。
+Windows 工作根目录为 D:\Avalon\avalon-multi-agent。生成的报告、日志、临时文件、备份都应留在本项目及子工程根目录的 reports/ logs/ runtime/ backups/ 内，并受 Git 忽略；不写系统盘个人目录。不提交私密对局记录、API Key、.env 或旧压缩包。曾在聊天中粘贴的 OpenCode Go Key 必须到服务商后台轮换；新密钥放在仓库根目录本地 `.env`（由 `bash scripts/setup_env.sh` 创建），启动脚本自动读取。真实 `.env` 不提交，只有 `.env.example` 提交。
 
 ## 演示流程
 
