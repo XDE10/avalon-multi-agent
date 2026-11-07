@@ -3,7 +3,7 @@
 before the real game JVM, never silently substituted within a round.
 No external APIs and no real credentials are used.
 """
-import json, os, subprocess, tempfile, threading
+import json, os, re, subprocess, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
