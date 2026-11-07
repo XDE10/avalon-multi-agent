@@ -25,6 +25,20 @@ AVALON_REAL_GAMES=1 bash scripts/run_10_real_games.sh
 
 The actual playable game starts at `http://127.0.0.1:8765/` by default.
 
+## Native Tool Calling (R14)
+
+The Java game agents now support **provider-native function/tool calls** for `propose_team`, `review_team`, `cast_vote`, `submit_quest` and `assassinate`. The engine, not the model, validates and applies each requested action. Three protocols are implemented: OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. All six autonomous seats are independent; the Web game still leaves seat #1 to a human.
+
+The feature defaults to `AVALON_NATIVE_TOOL_CALLING=auto`: enabled for official OpenCode Go endpoints and disabled for local test stubs. Set `=1` to force native mode, or `=0` to restore prior JSON output mode. For local protocol verification, run:
+
+```bash
+bash agent-tests/scripts/build.sh
+java -cp agent-tests/bin avalon.ToolCallingTests
+(cd agent-tests && python3 scripts/test_native_tool_http.py)
+```
+
+See **[Native Tool Calling design and acceptance plan](docs/TOOL_CALLING_DESIGN.md)**. Provider compatibility and costs still require a real-key smoke test; offline tests do not prove this.
+
 ## Security
 
 The repository is private. Never commit an API key, `.env`, model request/response logs, hidden-role transcripts, or raw test reports. Keep `reports/`, `logs/`, `runtime/`, `backups/` on the **D: project directory**; they are ignored by Git. The runner reads `OPENCODE_GO_API_KEY` from a locally supplied environment variable or non-echoed prompt. If a credential has been shared in chat, rotate it.
