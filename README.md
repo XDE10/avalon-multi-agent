@@ -45,9 +45,9 @@ After rotating any key previously pasted into chat, open the Juflow model plaza 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
 ```
 
-The helper prompts for the new API key without echoing it, asks for the model-plaza rates in USD per million tokens, preserves unrelated .env settings, and writes a local backup. It enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The real key and prices remain in the ignored root `.env`; they are never committed.
+The helper prompts for the new API key without echoing it, preserves unrelated .env settings, and writes a local backup. It enables `AVALON_DEEPSEEK_FALLBACK_ENABLED=1`. The real key and conservative prices remain in the ignored root `.env`; they are never committed.
 
-With the USD stop guard enabled, both Juflow rates are required. Do not substitute DeepSeek's direct API price: Juflow's own model-plaza rate is the relevant price. The runner's preflight checks all six primary seat models plus Juflow native Tool Calling before any game begins.
+The helper sets a deliberately conservative ceiling of **USD 0.21 input / USD 0.84 output per 1M tokens**. This uses the supplied high-peak post-promotion prices (CNY 1.4 input / CNY 5.6 output) converted at a rounded 0.15 USD/CNY. Off-peak usage will therefore be overestimated rather than undercounted. The runner's preflight checks all six primary seat models plus Juflow native Tool Calling before any game begins.
 
 ### Run the project
 
