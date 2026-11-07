@@ -72,9 +72,15 @@ The dedicated protocol tests assert forced tool choice, correct JSON Schemas, ex
 Rotate any exposed API key before starting. Never paste it into GitHub, a prompt, code or logs.
 
 ```bash
-cd /d/Avalon/avalon-multi-agent/agent-tests
-AVALON_NATIVE_TOOL_CALLING=1 AVALON_REAL_GAMES=1 bash scripts/run_10_real_games.sh
+cd /d/Avalon/avalon-multi-agent
+bash scripts/setup_env.sh
+# Edit the repository-root .env and set OPENCODE_GO_API_KEY to your NEW rotated key.
+# Keep AVALON_NATIVE_TOOL_CALLING=1 and AVALON_REAL_GAMES=1 for the first smoke test.
+cd agent-tests
+bash scripts/run_10_real_games.sh
 ```
+
+Both the Web launcher and this live runner automatically load the repository-root `.env`. The real `.env` is ignored by Git; only `.env.example` is committed.
 
 The runner asks for the API key through non-echoing input if no environment variable exists. Start with **one** real game and inspect the local `reports/` outcome and physical request audit; only then authorize ten games. Never classify an offline Mock test as a real paid API validation.
 
