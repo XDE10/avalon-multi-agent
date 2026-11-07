@@ -118,7 +118,7 @@ final class ModelGateway {
         }catch(Exception ignored){return false;}
     }
     private static String circuitKey(String providerId,String model){return providerId+":"+model.toLowerCase(Locale.ROOT);}
-    private static boolean failoverEligible(String outcome){
+    static boolean failoverEligible(String outcome){
         return (outcome!=null && outcome.startsWith("tool_")) || "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
             ||"http_400".equals(outcome)||"http_404".equals(outcome)
             ||"http_408".equals(outcome)||"http_429".equals(outcome)||"http_500".equals(outcome)
