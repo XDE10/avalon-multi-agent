@@ -285,7 +285,8 @@ def analyze(path:Path):
     preflight_distinct=all(len(seats)==1 or (m=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
                            for m,seats in preflight_models.items())
     preflight_coverage=set(preflight_by_seat)==(set(range(1,7)) if required_preflight==6 else set(range(2,7)))
-    preflight_cost_safe=(preflight_unknown_usage==0 and bool(preflight_by_seat)
+    preflight_cost_safe=(preflight_unknown_usage==0 and not preflight_unknown_priced_models
+                         and bool(preflight_by_seat)
                          and all(e.get('usage_complete') is True for e in successful_last))
     result={
       'disclaimer':'Six independent agents may use five model IDs because seats 2/6 share DeepSeek. Seat #1 is simulated, not a human. All-live requires zero model errors and zero agent fallbacks.',
