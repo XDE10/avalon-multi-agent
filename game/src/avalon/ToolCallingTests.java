@@ -73,6 +73,15 @@ public final class ToolCallingTests {
         check(!GameToolCalling.validArguments(GameToolCalling.ASSASSINATE,obj("target",0)),"bad target denied");
         check(!GameToolCalling.validArguments(GameToolCalling.REVIEW,obj("team",List.of(1,2),"reason",42)),"bad reason denied");
         check(!GameToolCalling.validArguments(GameToolCalling.REVIEW,obj("team",List.of(1,2),"command","rm -rf /")),"shell denied");
+        check(ModelGateway.failoverEligible("tool_missing_tool_call"),"native tool omission triggers provider failover");
+        check(ModelGateway.failoverEligible("tool_name_mismatch"),"wrong native tool triggers provider failover");
+        check(ModelGateway.failoverEligible("tool_invalid_tool_arguments"),"invalid native arguments trigger provider failover");
+        check(ModelGateway.failoverEligible("http_503"),"provider unavailable triggers provider failover");
+        check(!ModelGateway.failoverEligible("http_401"),"authentication failure does not trigger provider failover");
+        String directive=GameToolCalling.actionDirective(GameToolCalling.VOTE);
+        check(directive.contains(GameToolCalling.VOTE) && directive.contains("原生工具"),"action prompt names the exact native tool");
+        check(GameToolCalling.retryDirective(GameToolCalling.VOTE,"approve must be boolean").contains(GameToolCalling.VOTE),
+            "retry prompt preserves the exact native tool");
         for(ModelGateway.ApiFamily f:ModelGateway.ApiFamily.values()) {
             Object raw=f==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES?obj("approve",true):"{\"approve\":true}";
             Map<String,Object> duplicate=response(GameToolCalling.VOTE,raw,f);
