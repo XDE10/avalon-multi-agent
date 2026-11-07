@@ -9,6 +9,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from analyze_10_games import analyze
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
@@ -112,12 +113,21 @@ try:
                 assert diagnostics["x-ratelimit-remaining-requests"] == "0", diagnostics
                 assert diagnostics["x-ratelimit-remaining-tokens"] == "1024", diagnostics
                 assert sum(event["outcome"] == "success" for event in calls) == 5, calls
-                print("PASS preflight continues all seats after unknown-usage 429; captures safe rate-limit diagnostics")
+                summary, report = analyze(audit)
+                assert summary["preflight_usage_unknown_attempts"] == 1, summary
+                assert summary["preflight_nominal_estimated_usd"] > 0, summary
+                assert summary["nominal_cost_is_lower_bound"] is True, summary
+                assert "rate_limit_rpm" in report, report
+                print("PASS preflight continues all seats after unknown-usage 429; captures safe rate-limit diagnostics and accounts for preflight usage")
             else:
                 seat3 = next(event for event in calls if event["seat"] == 3)
                 assert seat3["outcome"] == "success" and seat3["usage_complete"] is False, seat3
                 assert "usage_unknown_after_success" in proc.stderr, proc.stderr
                 assert sum(event["outcome"] == "success" for event in calls) == 6, calls
+                summary, report = analyze(audit)
+                assert summary["preflight_usage_unknown_attempts"] == 1, summary
+                assert summary["nominal_cost_is_lower_bound"] is True, summary
+                assert "用量未知 HTTP：1 次" in report, report
                 print("PASS preflight continues remaining seats but rejects billable run when a successful response omits usage")
 finally:
     server.shutdown()
