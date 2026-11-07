@@ -36,4 +36,14 @@ if AVALON_ENV_FILE="$TMP/bad.env" bash -c 'source "$1"' _ "$LOADER" >/dev/null 2
     exit 1
 fi
 
-echo "PASS: .env parser handles comments/quotes, preserves explicit environment overrides, rejects malformed lines, and never evaluates values."
+git check-ignore -q .env || { echo "FAIL: .env is not ignored by Git" >&2; exit 1; }
+if git check-ignore -q .env.example; then
+    echo "FAIL: .env.example must remain committed" >&2
+    exit 1
+fi
+if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+    echo "FAIL: a real .env is tracked by Git" >&2
+    exit 1
+fi
+
+echo "PASS: .env parser, env precedence, inert values, malformed-line rejection, and Git secret-ignore rules."
