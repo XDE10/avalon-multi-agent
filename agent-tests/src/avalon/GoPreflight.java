@@ -67,6 +67,10 @@ public final class GoPreflight {
             boolean seatOk=false;
             String primary=candidates.get(0);
             for(String candidate:candidates) {
+                if(seat==4 && isFreeModel(candidate)) {
+                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid mimo-v2.6-flash.%n",candidate);
+                    break;
+                }
                 if(!candidate.equals(primary) && !isFreeModel(candidate) && !paidFallbackAllowed()) {
                     System.err.printf("SKIP seat %d paid fallback %s: set AVALON_ALLOW_PAID_MODEL_FALLBACK=1 to opt in%n",seat,candidate);
                     continue;
