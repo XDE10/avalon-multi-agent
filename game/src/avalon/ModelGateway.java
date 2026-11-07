@@ -93,7 +93,7 @@ final class ModelGateway {
             case 1 -> "gpt-6-luna";
             case 2 -> "deepseek-v4.1-flash";
             case 3 -> "glm-5.3-flash";
-            case 4 -> "mimo-v2.6-flash-free";
+            case 4 -> "mimo-v2.6-flash";
             case 5 -> "minimax-m3";
             case 6 -> "deepseek-v4.1-flash";
             default -> throw new IllegalArgumentException("Only seats 1..6 are supported");
