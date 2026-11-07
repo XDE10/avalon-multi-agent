@@ -203,6 +203,9 @@ def analyze(path:Path):
             preflight_cost+=(model_in*rate[0]+model_out*rate[1])/1_000_000.0
         last=attempts[-1] if attempts and isinstance(attempts[-1],dict) else {}
         diag=last.get('response_diagnostics') or {}
+        event_usage=event.get('usage') or {}
+        if not isinstance(event_usage,dict):
+            event_usage={}
         preflight_diagnostics.append({
             'seat':event.get('seat'),'model':model,'outcome':event.get('outcome'),
             'http_status':event.get('http_status'),
@@ -212,8 +215,8 @@ def analyze(path:Path):
             'remaining_requests':diag.get('x-ratelimit-remaining-requests') or diag.get('ratelimit-remaining'),
             'remaining_tokens':diag.get('x-ratelimit-remaining-tokens'),
             'usage_complete':event.get('usage_complete'),
-            'input_tokens':event.get('usage',{}).get('input_tokens',0),
-            'output_tokens':event.get('usage',{}).get('output_tokens',0),
+            'input_tokens':event_usage.get('input_tokens',0),
+            'output_tokens':event_usage.get('output_tokens',0),
         })
     cost+=preflight_cost
     total_unknown_usage+=preflight_unknown_usage
