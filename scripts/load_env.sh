@@ -26,7 +26,7 @@ if [[ -f "$_AVALON_ENV_PATH" ]]; then
                 ;;
         esac
 
-        # Trim outer whitespace before decoding a simple single- or double-quoted value.
+        # Trim outer whitespace. Quotes are delimiters only; values are never evaluated.
         _AVALON_ENV_VALUE="${_AVALON_ENV_VALUE#"${_AVALON_ENV_VALUE%%[![:space:]]*}"}"
         _AVALON_ENV_VALUE="${_AVALON_ENV_VALUE%"${_AVALON_ENV_VALUE##*[![:space:]]}"}"
         if [[ "$_AVALON_ENV_VALUE" == \"* ]]; then
@@ -35,8 +35,6 @@ if [[ -f "$_AVALON_ENV_PATH" ]]; then
                 return 1
             fi
             _AVALON_ENV_VALUE="${_AVALON_ENV_VALUE:1:${#_AVALON_ENV_VALUE}-2}"
-            _AVALON_ENV_VALUE="${_AVALON_ENV_VALUE//\\\"/\\"}"
-            _AVALON_ENV_VALUE="${_AVALON_ENV_VALUE//\\\\/\\}"
         elif [[ "$_AVALON_ENV_VALUE" == \'* ]]; then
             if [[ ${#_AVALON_ENV_VALUE} -lt 2 || "$_AVALON_ENV_VALUE" != *\' ]]; then
                 printf '[Avalon env] Unclosed single quote at line %s.\n' "$_AVALON_ENV_LINE_NO" >&2
