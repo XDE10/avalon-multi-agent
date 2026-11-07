@@ -16,10 +16,10 @@ public final class ToolCallingTests {
     }
     private static Map<String,Object> response(String name,Object raw,ModelGateway.ApiFamily family) {
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES)
-            return obj("output",new ArrayList<>(List.of(obj("type","function_call","name",name,"arguments",raw,"call_id","call_123"))));
+            return obj("status","completed","output",new ArrayList<>(List.of(obj("type","function_call","status","completed","name",name,"arguments",raw,"call_id","call_123"))));
         if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)
-            return obj("content",new ArrayList<>(List.of(obj("type","tool_use","name",name,"input",raw,"id","toolu_123"))));
-        return obj("choices",List.of(obj("message",obj("tool_calls",new ArrayList<>(List.of(
+            return obj("stop_reason","tool_use","content",new ArrayList<>(List.of(obj("type","tool_use","name",name,"input",raw,"id","toolu_123"))));
+        return obj("choices",List.of(obj("finish_reason","tool_calls","message",obj("tool_calls",new ArrayList<>(List.of(
             obj("type","function","function",obj("name",name,"arguments",raw))))))));
     }
     public static void main(String[] ignored) {
@@ -36,14 +36,32 @@ public final class ToolCallingTests {
                 Map<String,Object> request=obj("model","fake-model");
                 GameToolCalling.attach(request,f,name);
                 check(request.containsKey("tools") && request.containsKey("tool_choice"),"tools included "+f);
+                if(f==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)
+                    check(Boolean.TRUE.equals(((Map<?,?>)request.get("tool_choice")).get("disable_parallel_tool_use")),"Anthropic parallel tool use disabled");
+                else check(Boolean.FALSE.equals(request.get("parallel_tool_calls")),"parallel tool calls disabled");
                 Object raw=f==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES?valid[i]:Json.stringify(valid[i]);
                 GameToolCalling.Result result=GameToolCalling.extract(response(name,raw,f),f,name);
                 check(result.success(), "native tool decoding "+f+" "+name+" "+result.error());
                 check(Json.parse(result.json()) instanceof Map<?,?>,"valid json");
                 check(!GameToolCalling.extract(response("unapproved_tool",raw,f),f,name).success(),"wrong tool denied");
                 check(!GameToolCalling.extract(Map.of(),f,name).success(),"empty tool denied");
+                Map<String,Object> wrongTerminal=response(name,raw,f);
+                if(f==ModelGateway.ApiFamily.OPENAI_RESPONSES){
+                    wrongTerminal.put("status","incomplete");
+                }else if(f==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES){
+                    wrongTerminal.put("stop_reason","end_turn");
+                }else{
+                    @SuppressWarnings("unchecked") Map<String,Object> choice=(Map<String,Object>)((List<?>)wrongTerminal.get("choices")).get(0);
+                    choice.put("finish_reason","stop");
+                }
+                check(!GameToolCalling.extract(wrongTerminal,f,name).success(),"non-tool terminal reason denied "+f);
             }
         }
+        Map<String,Object> incompleteCall=response(GameToolCalling.VOTE,"{\\"approve\\":true}",ModelGateway.ApiFamily.OPENAI_RESPONSES);
+        @SuppressWarnings("unchecked") List<Object> incompleteOutput=(List<Object>)incompleteCall.get("output");
+        @SuppressWarnings("unchecked") Map<String,Object> incompleteItem=(Map<String,Object>)incompleteOutput.get(0);
+        incompleteItem.put("status","incomplete");
+        check(!GameToolCalling.extract(incompleteCall,ModelGateway.ApiFamily.OPENAI_RESPONSES,GameToolCalling.VOTE).success(),"incomplete Responses function call denied");
         check(GameToolCalling.nameForAction("sabotage").equals(GameToolCalling.QUEST),"sabotage mapping");
         check(!GameToolCalling.validArguments(GameToolCalling.PROPOSE,obj("team",List.of(1,1))),"duplicate team denied");
         check(!GameToolCalling.validArguments(GameToolCalling.PROPOSE,obj("team",List.of(1,2,7))),"out of range denied");
