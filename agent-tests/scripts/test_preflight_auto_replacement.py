@@ -14,19 +14,50 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         req=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
         model=req['model']; seen.append(model)
+        if self.path.endswith('/responses'):
+            family='responses'; prompt=req.get('input','')
+        elif self.path.endswith('/messages'):
+            family='messages'; prompt=req.get('messages',[{}])[-1].get('content','')
+        else:
+            family='chat'; prompt=req.get('messages',[{}])[-1].get('content','')
         if model == 'gpt-6-luna':
             status=400; resp={'error':{'type':'invalid_request','code':'unsupported_model'}}
         elif model=='mimo-v2.6-flash-free':
             status=200; resp={'choices':[]}
         else:
             status=200
-            txt='OK' if '只回复 OK' in str(req) else '我认为应该根据已经发生的公投和任务重新审查提名。'
-            if 'responses' in self.path:
-                resp={'output':[{'type':'message','content':[{'type':'output_text','text':txt}]}]}
-            elif 'messages' in self.path:
-                resp={'content':[{'type':'text','text':txt}]}
+            if 'tools' in req:
+                tool=req['tools'][0]
+                name=tool.get('name') or tool.get('function',{}).get('name')
+                size_match=re.search(r'恰好\\s*(\\d+)\\s*位',prompt)
+                size=int(size_match.group(1)) if size_match else 2
+                pool_match=re.search(r'必须从这些席位\\s*\\[([0-9, ]+)\\]',prompt)
+                pool=[int(x) for x in pool_match.group(1).split(',')] if pool_match else [1,2,3,4,5,6]
+                if name in ('propose_team','review_team'):
+                    args={'team':pool[:size]}
+                    if name=='review_team':args['reason']='依据公开讨论作出最终复核。'
+                elif name=='cast_vote':args={'approve':True}
+                elif name=='submit_quest':args={'fail':False}
+                elif name=='assassinate':
+                    m=re.search(r'合法席位\\s*\\[([0-9, ]+)\\]',prompt)
+                    args={'target':int(m.group(1).split(',')[0]) if m else 2}
+                else:raise AssertionError(name)
+                if family=='responses':
+                    resp={'status':'completed','output':[{'type':'function_call','status':'completed','name':name,'arguments':json.dumps(args),'call_id':'mock-call'}]}
+                elif family=='messages':
+                    resp={'stop_reason':'tool_use','content':[{'type':'tool_use','name':name,'input':args,'id':'mock-tool'}]}
+                else:
+                    call={'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
+                    resp={'choices':[{'finish_reason':'tool_calls','message':{'tool_calls':[call]}}]}
             else:
-                resp={'choices':[{'message':{'content':txt}}]}
+                txt='OK' if '只回复 OK' in str(req) else '我认为应该根据已经发生的公投和任务重新审查提名。'
+                if family=='responses':
+                    resp={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':txt}]}]}
+                elif family=='messages':
+                    resp={'stop_reason':'end_turn','content':[{'type':'text','text':txt}]}
+                else:
+                    resp={'choices':[{'finish_reason':'stop','message':{'content':txt}}]}
+            resp.setdefault('usage',{'input_tokens':20,'output_tokens':8})
         data=json.dumps(resp).encode()
         self.send_response(status);self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
