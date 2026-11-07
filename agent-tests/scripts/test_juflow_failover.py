@@ -13,7 +13,7 @@ RUNTIME = ROOT / "runtime"
 RUNTIME.mkdir(parents=True, exist_ok=True)
 state = {"scenario": "", "primary": 0, "juflow": 0}
 
-def tool_payload():
+def tool_payload(team):
     return {
         "choices": [{
             "message": {
@@ -23,7 +23,7 @@ def tool_payload():
                     "type": "function",
                     "function": {
                         "name": "propose_team",
-                        "arguments": json.dumps({"team": [2, 3]})
+                        "arguments": json.dumps({"team": team})
                     }
                 }]
             },
@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "message": "provider capacity rate limit"}}
         elif self.path.startswith("/juflow/") and "tools" in body:
             status = 200
-            payload = tool_payload()
+            payload = tool_payload([1, 2] if state["scenario"] == "preflight" else [2, 3])
         elif self.path.startswith("/juflow/"):
             status = 200
             payload = {"choices": [{"message": {"content": "OK"}}],
