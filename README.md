@@ -65,7 +65,7 @@ See **[Native Tool Calling design and acceptance plan](docs/TOOL_CALLING_DESIGN.
 
 ## Security
 
-The repository is private. Never commit an API key, `.env`, model request/response logs, hidden-role transcripts, or raw test reports. Keep `reports/`, `logs/`, `runtime/`, `backups/` on the **D: project directory**; they are ignored by Git. The runner reads `OPENCODE_GO_API_KEY` from a locally supplied environment variable or non-echoed prompt. If a credential has been shared in chat, rotate it.
+The repository is private. Never commit an API keys, the real `.env`, model request/response logs, hidden-role transcripts, or raw test reports. Keep `reports/`, `logs/`, `runtime/`, `backups/` on the **D: project directory**; they are ignored by Git. Create the local key file with `bash scripts/setup_env.sh`; the launchers load it automatically. If a credential has been shared in chat, rotate it.
 
 GitHub Actions runs offline tests only, without API credentials or paid model calls. Art may contain user-supplied/third-party assets; check rights before public release.
 
