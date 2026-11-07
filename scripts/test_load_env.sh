@@ -14,6 +14,9 @@ AVALON_REAL_GAMES=1 # inline comment
 AVALON_NATIVE_TOOL_CALLING=1
 OPENCODE_GO_CHAT_ENDPOINT=https://example.invalid/openai
 GLM_API_KEY='glm-test'
+JUFLOW_API_KEY='juflow-test'
+JUFLOW_BASE_URL=https://juflowai.com/v1
+JUFLOW_INPUT_USD_PER_MILLION=0.25
 AVALON_TEST_LITERAL=$(touch SHOULD_NOT_EXIST)
 EOF
 
@@ -25,6 +28,9 @@ AVALON_ENV_FILE="$TMP/good.env" AVALON_REAL_GAMES=2 bash -c '
   [[ "$AVALON_NATIVE_TOOL_CALLING" == "1" ]]
   [[ "$OPENCODE_GO_CHAT_ENDPOINT" == "https://example.invalid/openai" ]]
   [[ "$GLM_API_KEY" == "glm-test" ]]
+  [[ "$JUFLOW_API_KEY" == "juflow-test" ]]
+  [[ "$JUFLOW_BASE_URL" == "https://juflowai.com/v1" ]]
+  [[ "$JUFLOW_INPUT_USD_PER_MILLION" == "0.25" ]]
   expected="\$(touch SHOULD_NOT_EXIST)"
   [[ "$AVALON_TEST_LITERAL" == "$expected" ]]
 ' _ "$LOADER"
