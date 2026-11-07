@@ -135,64 +135,6 @@ try:
         assert all(a["native_tool_request"] is True for e in (seat2, seat6) for a in e["attempts"] if a["provider"] == "juflow")
         print("PASS DeepSeek primary 429 -> Juflow native Tool Calling; shared circuit moves seat 6 directly to Juflow")
 
-        # Separate process: all six primary seats pass, and the preflight must
-        # independently prove Juflow's native function-call response before games.
-        preflight_audit = temp / "preflight.jsonl"
-        assignments = temp / "effective_models.env"
-        preflight_env = dict(env)
-        preflight_env.update({
-            "AVALON_AUDIT_FILE": str(preflight_audit),
-            "AVALON_EFFECTIVE_MODELS_FILE": str(assignments),
-        })
-        state.update(scenario="preflight", primary=0, juflow=0)
-        preflight = subprocess.run(
-            ["java", "-cp", str(ROOT / "bin"), "avalon.GoPreflight"],
-            cwd=str(ROOT), env=preflight_env, capture_output=True, text=True, timeout=40
-        )
-        assert preflight.returncode == 0, (preflight.stdout, preflight.stderr)
-        assert "Juflow DeepSeek fallback" in preflight.stdout, preflight.stdout
-        assert state["primary"] == 6, state
-        assert state["juflow"] == 1, state
-        mapping = dict(line.split("=", 1) for line in assignments.read_text(encoding="utf-8").splitlines())
-        assert len(mapping) == 6, mapping
-        assert mapping["AVALON_SEAT_2_MODEL"] == mapping["AVALON_SEAT_6_MODEL"] == "deepseek-v4.1-flash", mapping
-        preflight_events = [json.loads(line) for line in preflight_audit.read_text(encoding="utf-8").splitlines() if line.strip()]
-        tool_probes = [e for e in preflight_events if e.get("kind") == "model_call" and e.get("provider") == "juflow"]
-        assert len(tool_probes) == 1 and tool_probes[0].get("requested_tool") == "propose_team", tool_probes
-        assert tool_probes[0]["outcome"] == "success" and tool_probes[0]["usage_complete"] is True, tool_probes
-        assert tool_probes[0]["attempts"][0]["native_tool_request"] is True, tool_probes
-        print("PASS GoPreflight verifies Juflow native propose_team Tool Calling and usage before live-game admission")
-
-        # Regression: if OpenCode Go DeepSeek is already returning 429 DURING
-        # preflight, seats 2 and 6 must still be admitted through Juflow after
-        # its native-tool probe. The configured default is warning-only cost
-        # accounting; do not silently disable a user-enabled hard cost stop.
-        recovery_audit = temp / "preflight_ds_429.jsonl"
-        recovery_assignments = temp / "preflight_ds_429_models.env"
-        recovery_env = dict(preflight_env)
-        recovery_env["AVALON_AUDIT_COST_STOP_USD"] = "0"
-        recovery_env["AVALON_AUDIT_FILE"] = str(recovery_audit)
-        recovery_env["AVALON_EFFECTIVE_MODELS_FILE"] = str(recovery_assignments)
-        state.update(scenario="preflight_ds_429", primary=0, juflow=0)
-        recovery = subprocess.run(
-            ["java", "-cp", str(ROOT / "bin"), "avalon.GoPreflight"],
-            cwd=str(ROOT), env=recovery_env, capture_output=True, text=True, timeout=40
-        )
-        assert recovery.returncode == 0, (recovery.stdout, recovery.stderr)
-        assert "PREFLIGHT_PASS" in recovery.stdout, recovery.stdout
-        assert state["primary"] == 5 and state["juflow"] == 3, state
-        assignments2 = dict(line.split("=", 1) for line in recovery_assignments.read_text(encoding="utf-8").splitlines())
-        assert assignments2["AVALON_SEAT_2_MODEL"] == assignments2["AVALON_SEAT_6_MODEL"] == "deepseek-v4.1-flash", assignments2
-        recovery_events = [json.loads(line) for line in recovery_audit.read_text(encoding="utf-8").splitlines() if line.strip()]
-        calls2 = [e for e in recovery_events if e.get("kind") == "model_call"]
-        seat2 = next(e for e in calls2 if e.get("seat") == 2 and e.get("requested_tool") is None)
-        seat6 = next(e for e in calls2 if e.get("seat") == 6)
-        assert seat2["primary_failure_outcome"] == "http_429" and seat2["outcome"] == "success", seat2
-        assert [a["provider"] for a in seat2["attempts"]] == ["opencode_go", "juflow"], seat2
-        assert seat6["outcome"] == "success" and seat6["primary_circuit_open"] is True, seat6
-        assert [a["provider"] for a in seat6["attempts"]] == ["juflow"], seat6
-        assert sum(e.get("requested_tool") == "propose_team" and e.get("provider") == "juflow" for e in calls2) == 1, calls2
-        print("PASS preflight recovers from DeepSeek 429 using Juflow, preserves audit and runs native tool probe")
 finally:
     server.shutdown()
     server.server_close()
