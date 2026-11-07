@@ -665,7 +665,7 @@ final class ModelGateway {
                     ? Math.min(45,timeout+6) : timeout;
                 double retryTemp="invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && retryHint.contains("重复")
                     ? Math.min(0.92,temperature+0.12) : temperature;
-                Attempt retry=request(activeProvider,currentRoute,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
+                Attempt retry=request(activeProvider,currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
                 if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text))
                     retry.outcome="invalid_schema_or_content";
                 if(!retry.sent){
