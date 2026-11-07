@@ -135,6 +135,8 @@ final class ModelGateway {
     private final ProviderConfig juflowFallbackProvider;
     private volatile ApiFamily preferredFamily;
     volatile String lastOutcome="not_called";
+    volatile String activeProviderId="opencode_go";
+    volatile String activeModel="";
     volatile boolean lastUsageComplete=false;
     private final String session="ses_"+UUID.randomUUID().toString().replace("-","");
     private final AtomicInteger calls=new AtomicInteger();
@@ -516,10 +518,27 @@ final class ModelGateway {
             return parsed != null && GameToolCalling.validArguments(toolName,parsed)
                 && (validator == null || validator.test(candidate));
         };
-        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName);
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName,primaryProvider,true);
+    }
+    String completeFallbackToolValid(String system,String user,double temperature,int maxTokens,
+                                     Predicate<String> validator,String retryHint,String toolName){
+        if(!GameToolCalling.supported(toolName))throw new IllegalArgumentException("Unregistered tool");
+        if(juflowFallbackProvider==null)return null;
+        Predicate<String> schemaAndAction = candidate -> {
+            Map<?,?> parsed = Json.extractObject(candidate);
+            return parsed != null && GameToolCalling.validArguments(toolName,parsed)
+                && (validator == null || validator.test(candidate));
+        };
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName,
+            juflowFallbackProvider,false);
     }
     private String completeValidInternal(String system,String user,double temperature,int maxTokens,
                          Predicate<String> validator,String retryHint,String toolName){
+        return completeValidInternal(system,user,temperature,maxTokens,validator,retryHint,toolName,primaryProvider,true);
+    }
+    private String completeValidInternal(String system,String user,double temperature,int maxTokens,
+                         Predicate<String> validator,String retryHint,String toolName,
+                         ProviderConfig initialProvider,boolean allowProviderFallback){
         int call=calls.incrementAndGet();
         long started=System.nanoTime();
         String outcome="error";
@@ -532,49 +551,79 @@ final class ModelGateway {
         int knownUsage=0,unknownUsage=0;
         long deadlineNanos=ACTION_DEADLINE.get()!=null?ACTION_DEADLINE.get()
             :System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(decisionBudgetMillis());
-        String effectiveRoute=preferredFamily.name();
-        boolean actualOfficial=go?official(goEndpoint(preferredFamily)):official(endpoint);
+        String effectiveRoute=(initialProvider==primaryProvider?preferredFamily:ApiFamily.CHAT_COMPLETIONS).name();
+        boolean actualOfficial=official(initialProvider.endpointFor(initialProvider==primaryProvider?preferredFamily:ApiFamily.CHAT_COMPLETIONS));
         boolean followupBlockedByCostGuard=false;
         String followupNotSentOutcome="";
+        String primaryFailureOutcome="";
+        boolean primaryCircuitOpen=false;
+        boolean usedFallback=initialProvider==juflowFallbackProvider;
+        ProviderConfig activeProvider=initialProvider;
+        ApiFamily currentRoute=activeProvider==primaryProvider?preferredFamily:ApiFamily.CHAT_COMPLETIONS;
         lastUsageComplete=false;
-        if(!enabled())outcome="not_configured";
+        if(initialProvider==null || initialProvider.key.isBlank())outcome="not_configured";
         else if(call>maxCalls)outcome="quota_calls_exhausted";
         else{
-            ApiFamily currentRoute=preferredFamily;
+            String key=circuitKey(primaryProvider.id,model);
+            if(allowProviderFallback && activeProvider==primaryProvider && juflowFallbackProvider!=null
+                && OPEN_PROVIDER_CIRCUITS.contains(key)){
+                activeProvider=juflowFallbackProvider;
+                currentRoute=ApiFamily.CHAT_COMPLETIONS;
+                usedFallback=true;
+                primaryCircuitOpen=true;
+            }
             String activeTool=toolName;
             boolean protocolFallback=false;
-            Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
+            Attempt latest=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
             if("success".equals(latest.outcome) && validator!=null && !validator.test(latest.text)){
                 latest.outcome="invalid_schema_or_content";
             }
-            if(latest.sent){attempts.add(latest.details());accountAttempt(model,latest);}
+            if(latest.sent){attempts.add(latest.details());accountAttempt(activeProvider,latest);}
             else{outcome=latest.outcome;}
+
+            // OpenCode Go DeepSeek is primary for seats 2/6. A provider capacity,
+            // rate-limit, transport, or timeout failure opens a shared circuit so
+            // both seats move to Juflow instead of hammering the same failing route.
+            boolean primaryNeedsFailover=activeProvider==primaryProvider && allowProviderFallback
+                && juflowFallbackProvider!=null
+                && (failoverEligible(latest.outcome) || "cost_budget_stop_or_usage_unknown".equals(latest.outcome));
+            if(primaryNeedsFailover){
+                primaryFailureOutcome=latest.outcome;
+                OPEN_PROVIDER_CIRCUITS.add(key);
+                activeProvider=juflowFallbackProvider;
+                currentRoute=ApiFamily.CHAT_COMPLETIONS;
+                usedFallback=true;
+                Attempt alternate=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
+                if("success".equals(alternate.outcome) && validator!=null && !validator.test(alternate.text))
+                    alternate.outcome="invalid_schema_or_content";
+                if(alternate.sent){attempts.add(alternate.details());accountAttempt(activeProvider,alternate);}
+                else{
+                    followupNotSentOutcome=alternate.outcome;
+                    followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(alternate.outcome);
+                }
+                latest=alternate;
+            }
 
             int maxAttempts=preflightMode && toolName==null?2:3;
             while(!"success".equals(latest.outcome) && attempts.size()<maxAttempts &&
                   latest.sent && !Thread.currentThread().isInterrupted() && remainingMillis(deadlineNanos)>1000){
-                if(go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
+                if(activeProvider.go && currentRoute==ApiFamily.ANTHROPIC_MESSAGES &&
                     ("http_400".equals(latest.outcome)||"empty_or_unrecognized_output".equals(latest.outcome))){
                     currentRoute=ApiFamily.CHAT_COMPLETIONS;
-                    Attempt alt=request(currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,activeTool);
+                    Attempt alt=request(activeProvider,currentRoute,system,user,temperature,Math.max(384,maxTokens),timeout,deadlineNanos,activeTool);
                     if("success".equals(alt.outcome)){
                         if(validator!=null && !validator.test(alt.text))alt.outcome="invalid_schema_or_content";
-                        else preferredFamily=ApiFamily.CHAT_COMPLETIONS;
+                        else if(activeProvider==primaryProvider)preferredFamily=ApiFamily.CHAT_COMPLETIONS;
                     }
                     if(!alt.sent){
-                        if(!attempts.isEmpty()){
-                            followupNotSentOutcome=alt.outcome;
-                            followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(alt.outcome);
-                        }else latest=alt;
+                        followupNotSentOutcome=alt.outcome;
+                        followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(alt.outcome);
                         break;
                     }
-                    attempts.add(alt.details());accountAttempt(model,alt);
+                    attempts.add(alt.details());accountAttempt(activeProvider,alt);
                     latest=alt;
                     continue;
                 }
-                // Some OpenAI-compatible gateways do not support native tools for every model.
-                // Retry as legacy structured JSON only after an explicit 400 protocol rejection;
-                // keep every action subject to the same Java validator and the same deadline.
                 if("http_400".equals(latest.outcome) && activeTool!=null){
                     activeTool=null;protocolFallback=true;
                 }else if(!isRetryableOutcome(latest.outcome,preflightMode))break;
@@ -602,19 +651,15 @@ final class ModelGateway {
                     ? Math.min(45,timeout+6) : timeout;
                 double retryTemp="invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && retryHint.contains("重复")
                     ? Math.min(0.92,temperature+0.12) : temperature;
-
-                Attempt retry=request(currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
-                if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text)){
+                Attempt retry=request(activeProvider,currentRoute,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
+                if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text))
                     retry.outcome="invalid_schema_or_content";
-                }
                 if(!retry.sent){
-                    if(!attempts.isEmpty()){
-                        followupNotSentOutcome=retry.outcome;
-                        followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(retry.outcome);
-                    }else latest=retry;
+                    followupNotSentOutcome=retry.outcome;
+                    followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(retry.outcome);
                     break;
                 }
-                attempts.add(retry.details());accountAttempt(model,retry);
+                attempts.add(retry.details());accountAttempt(activeProvider,retry);
                 latest=retry;
             }
             outcome=latest.outcome;status=latest.status;errorClass=latest.exceptionType;
@@ -633,9 +678,15 @@ final class ModelGateway {
             usage.put("usage_reported_attempts",knownUsage);usage.put("usage_missing_attempts",unknownUsage);
             lastUsageComplete=unknownUsage==0 && !attempts.isEmpty();
             effectiveRoute=latest.route.name();actualOfficial=official(latest.url);
+            if(!latest.providerId.isBlank())activeProviderId=latest.providerId;
+            if(!latest.providerModel.isBlank())activeModel=latest.providerModel;
         }
         LinkedHashMap<String,Object> entry=new LinkedHashMap<>();
         entry.put("kind","model_call");entry.put("seat",seat);entry.put("model",model);
+        entry.put("primary_model",model);entry.put("effective_model",activeModel);
+        entry.put("primary_provider",primaryProvider.id);entry.put("provider",activeProviderId);
+        entry.put("fallback_used",usedFallback);entry.put("primary_circuit_open",primaryCircuitOpen);
+        if(!primaryFailureOutcome.isBlank())entry.put("primary_failure_outcome",primaryFailureOutcome);
         if(toolName!=null)entry.put("requested_tool",toolName);
         entry.put("family",family.name());entry.put("effective_family",effectiveRoute);
         entry.put("session",session);entry.put("call_index",call);
@@ -657,5 +708,4 @@ final class ModelGateway {
         lastOutcome=outcome;
         AuditLog.record(entry);
         return "success".equals(outcome)?result:null;
-    }
 }
