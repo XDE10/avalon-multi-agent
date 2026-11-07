@@ -250,7 +250,8 @@ final class BotAgent {
                 "\n你的公开证据笔记：\n"+String.join("\n",evidenceNotes);
             String value=modelGateway.completeToolValid(system,user,0.20,320,candidate->{
                 Map<?,?> parsed=Json.extractObject(candidate);
-                return parsed!=null && !parsed.isEmpty() && (validator==null || validator.test(parsed));
+                return parsed!=null && GameToolCalling.validArguments(GameToolCalling.nameForAction(action),parsed)
+                    && (validator==null || validator.test(parsed));
             },retryHint!=null?retryHint:"刚才输出的 JSON 格式不合法或字段缺失，请严格只输出要求的 JSON 对象。",GameToolCalling.nameForAction(action));
             if(value==null){auditInvalidDecision("no_valid_model_response");return Map.of();}
             Map<?,?> map=Json.extractObject(value);

@@ -243,6 +243,7 @@ public final class Json {
                 while(true){
                     if(peek()!='"')throw new IllegalArgumentException("Object key required");
                     String key=string();skip();expect(':');
+                    if(out.containsKey(key))throw new IllegalArgumentException("Duplicate JSON key");
                     out.put(key,read(depth+1));skip();
                     char n=next();if(n=='}')break;if(n!=',')throw new IllegalArgumentException("Bad object separator");
                 }
