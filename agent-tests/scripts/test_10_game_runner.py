@@ -16,22 +16,36 @@ class Mock(BaseHTTPRequestHandler):
             assert self.headers.get('x-opencode-session','').startswith('ses_')
             assert self.headers.get('User-Agent')=='avalon-singleplayer/1.0'
             prompt=req['input'] if self.path.endswith('/responses') else req['messages'][-1]['content']
-            if '只回复 OK' in prompt:out='OK'
-            elif '"team"' in prompt and '恰好' in prompt:
-                size=int(re.search(r'恰好\s*(\d+)\s*位',prompt).group(1))
-                out=json.dumps({'team':list(range(1,size+1))})
-            elif '只输出' in prompt and '"approve"' in prompt:out='{"approve":true}'
-            elif '只输出' in prompt and '"fail"' in prompt:out='{"fail":true}'
-            elif '只输出' in prompt and '"target"' in prompt:
-                m=re.search(r'合法席位\s*\[([\d, ]+)\]',prompt)
-                out=json.dumps({'target':int(m.group(1).split(',')[0])}) if m else '{"target":2}'
-            else:out='我认为这轮公开讨论需要认真核对队伍名单，不能简单依赖某一次投票就断定一个人的阵营。'
-            if '/responses' in self.path:
-                result={'output':[{'type':'message','content':[{'type':'output_text','text':out}]}], 'usage':{'input_tokens':300,'output_tokens':70}}
-            elif '/messages' in self.path:
-                result={'content':[{'type':'text','text':out}], 'usage':{'input_tokens':300,'output_tokens':70}}
+            if 'tools' in req:
+                tool=req['tools'][0]
+                name=tool.get('name') or tool.get('function',{}).get('name')
+                if name in ('propose_team','review_team'):
+                    match=re.search(r'恰好\s*(\d+)\s*位',prompt)
+                    size=int(match.group(1)) if match else 2
+                    arguments={'team':list(range(1,size+1))}
+                    if name=='review_team':arguments['reason']='依据公开讨论完成复核。'
+                elif name=='cast_vote':arguments={'approve':True}
+                elif name=='submit_quest':arguments={'fail':False}
+                elif name=='assassinate':
+                    match=re.search(r'合法席位\s*\[([\d, ]+)\]',prompt)
+                    arguments={'target':int(match.group(1).split(',')[0]) if match else 2}
+                else:raise AssertionError('unknown tool '+str(name))
+                if '/responses' in self.path:
+                    result={'status':'completed','output':[{'type':'function_call','status':'completed','name':name,'arguments':json.dumps(arguments),'call_id':'mock-call'}], 'usage':{'input_tokens':300,'output_tokens':70}}
+                elif '/messages' in self.path:
+                    result={'stop_reason':'tool_use','content':[{'type':'tool_use','name':name,'input':arguments,'id':'mock-tool'}], 'usage':{'input_tokens':300,'output_tokens':70}}
+                else:
+                    call={'id':'mock-call','type':'function','function':{'name':name,'arguments':json.dumps(arguments)}}
+                    result={'choices':[{'finish_reason':'tool_calls','message':{'content':None,'tool_calls':[call]}}], 'usage':{'prompt_tokens':300,'completion_tokens':70}}
             else:
-                result={'choices':[{'message':{'content':out}}], 'usage':{'prompt_tokens':300,'completion_tokens':70}}
+                if '只回复 OK' in prompt:out='OK'
+                else:out='我认为这轮公开讨论需要认真核对队伍名单，不能简单依赖某一次投票就断定一个人的阵营。'
+                if '/responses' in self.path:
+                    result={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':out}]}], 'usage':{'input_tokens':300,'output_tokens':70}}
+                elif '/messages' in self.path:
+                    result={'stop_reason':'end_turn','content':[{'type':'text','text':out}], 'usage':{'input_tokens':300,'output_tokens':70}}
+                else:
+                    result={'choices':[{'finish_reason':'stop','message':{'content':out}}], 'usage':{'prompt_tokens':300,'completion_tokens':70}}
             data=json.dumps(result,ensure_ascii=False).encode()
             self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
         except Exception as e:
