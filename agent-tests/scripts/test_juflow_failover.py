@@ -13,24 +13,27 @@ RUNTIME = ROOT / "runtime"
 RUNTIME.mkdir(parents=True, exist_ok=True)
 state = {"scenario": "", "primary": 0, "juflow": 0}
 
-def tool_payload(team):
-    return {
-        "choices": [{
-            "message": {
-                "content": None,
-                "tool_calls": [{
-                    "id": "call_mock",
-                    "type": "function",
-                    "function": {
-                        "name": "propose_team",
-                        "arguments": json.dumps({"team": team})
-                    }
-                }]
-            },
-            "finish_reason": "tool_calls"
-        }],
-        "usage": {"prompt_tokens": 15, "completion_tokens": 4}
-    }
+def tool_payload(path, body, team):
+    tool = body["tools"][0]
+    name = tool.get("name") or tool.get("function", {}).get("name")
+    arguments = {"team": team}
+    if name == "review_team":
+        arguments["reason"] = "依据公开讨论复核。"
+    if path.endswith("/responses"):
+        return {"status": "completed", "output": [{
+            "type": "function_call", "status": "completed", "name": name,
+            "arguments": json.dumps(arguments), "call_id": "call_mock"
+        }], "usage": {"input_tokens": 15, "output_tokens": 4}}
+    if path.endswith("/messages"):
+        return {"stop_reason": "tool_use", "content": [{
+            "type": "tool_use", "name": name, "input": arguments, "id": "tool_mock"
+        }], "usage": {"input_tokens": 15, "output_tokens": 4}}
+    return {"choices": [{
+        "message": {"content": None, "tool_calls": [{
+            "id": "call_mock", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments)}
+        }]}, "finish_reason": "tool_calls"
+    }], "usage": {"prompt_tokens": 15, "completion_tokens": 4}}
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -49,14 +52,17 @@ class Handler(BaseHTTPRequestHandler):
                                  "message": "provider capacity rate limit"}}
         elif self.path.startswith("/juflow/") and "tools" in body:
             status = 200
-            payload = tool_payload([1, 2] if state["scenario"].startswith("preflight") else [2, 3])
+            payload = tool_payload(self.path, body, [1, 2] if state["scenario"].startswith("preflight") else [2, 3])
         elif self.path.startswith("/juflow/"):
             status = 200
             payload = {"choices": [{"message": {"content": "OK"}}],
                        "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+        elif "tools" in body:
+            status = 200
+            payload = tool_payload(self.path, body, [1, 2])
         elif self.path.endswith("/responses"):
             status = 200
-            payload = {"output_text": "OK", "usage": {"input_tokens": 10, "output_tokens": 2}}
+            payload = {"status": "completed", "output_text": "OK", "usage": {"input_tokens": 10, "output_tokens": 2}}
         elif self.path.endswith("/messages"):
             status = 200
             payload = {"content": [{"type": "text", "text": "OK"}],
