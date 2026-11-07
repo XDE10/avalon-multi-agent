@@ -340,42 +340,45 @@ final class ModelGateway {
         return "";
     }
     private Attempt request(ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos,String toolName){
-        Attempt a=new Attempt();a.route=route;a.url=go?goEndpoint(route):endpoint;
+        return request(primaryProvider,route,system,user,temperature,maxTokens,requestTimeoutSec,deadlineNanos,toolName);
+    }
+    private Attempt request(ProviderConfig provider,ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos,String toolName){
+        Attempt a=new Attempt();a.route=route;a.providerId=provider.id;a.providerModel=provider.model;a.url=provider.endpointFor(route);
         long attemptStarted=System.nanoTime();
         boolean expectActionJson=ACTION_JSON_KEY.matcher(user).find() || system.contains("合法 JSON 对象");
         try{
             long timeLeft=remainingMillis(deadlineNanos);
             if(timeLeft<1000){a.outcome="deadline_exhausted";return a;}
-            if(costStopReached()){a.outcome="cost_budget_stop_or_usage_unknown";return a;}
-            int effectiveMaxTokens=go?Math.max(maxTokens,route==ApiFamily.OPENAI_RESPONSES?512:384):maxTokens;
-            if(go && model.toLowerCase(Locale.ROOT).contains("deepseek"))
+            if(costStopReached(provider.id)){a.outcome="cost_budget_stop_or_usage_unknown";return a;}
+            int effectiveMaxTokens=provider.go?Math.max(maxTokens,route==ApiFamily.OPENAI_RESPONSES?512:384):maxTokens;
+            if(provider.model.toLowerCase(Locale.ROOT).contains("deepseek"))
                 effectiveMaxTokens=Math.max(effectiveMaxTokens,boundedInt(System.getenv().getOrDefault("AVALON_DEEPSEEK_MIN_OUTPUT_TOKENS","640"),640,384,1024));
             final String payload;
             String mode=System.getenv().getOrDefault("AVALON_NATIVE_TOOL_CALLING","auto");
             boolean nativeTool=toolName!=null && ("1".equals(mode)
                 || (!"0".equals(mode) && !"false".equalsIgnoreCase(mode)
-                    && go && official(goEndpoint(route))));
+                    && ((provider.go && official(provider.endpointFor(route))) || "juflow".equals(provider.id))));
             a.nativeToolRequest=nativeTool;
             Map<String,Object> body;
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
-                body=new LinkedHashMap<>(Map.of("model",model,"system",system,
+                body=new LinkedHashMap<>(Map.of("model",provider.model,"system",system,
                     "messages",List.of(Map.of("role","user","content",user)),"max_tokens",effectiveMaxTokens));
             }else if(route==ApiFamily.OPENAI_RESPONSES){
-                body=new LinkedHashMap<>(Map.of("model",model,"instructions",system,"input",user,
+                body=new LinkedHashMap<>(Map.of("model",provider.model,"instructions",system,"input",user,
                     "max_output_tokens",effectiveMaxTokens));
             }else{
-                body=new LinkedHashMap<>(Map.of("model",model,"messages",List.of(Map.of("role","system","content",system),
+                body=new LinkedHashMap<>(Map.of("model",provider.model,"messages",List.of(Map.of("role","system","content",system),
                     Map.of("role","user","content",user)),"temperature",temperature,"max_tokens",effectiveMaxTokens));
             }
             if(nativeTool)GameToolCalling.attach(body,route,toolName);
             payload=Json.stringify(body);
             HttpRequest.Builder builder=HttpRequest.newBuilder(URI.create(a.url))
-                .header("Authorization","Bearer "+key)
+                .header("Authorization","Bearer "+provider.key)
                 .header("Content-Type","application/json")
                 .timeout(Duration.ofMillis(Math.max(200L,
                     Math.min(requestTimeoutSec*1000L,remainingMillis(deadlineNanos)-350L))))
                 .POST(HttpRequest.BodyPublishers.ofString(payload));
-            if(go)builder.header("User-Agent","avalon-singleplayer/1.0").header("x-opencode-session",session);
+            if(provider.go)builder.header("User-Agent","avalon-singleplayer/1.0").header("x-opencode-session",provider.session);
             if(route==ApiFamily.ANTHROPIC_MESSAGES)builder.header("anthropic-version","2023-06-01");
             // Bound physical HTTP calls, not just the number of logical decisions.
             String limit=System.getenv("AVALON_REAL_AUDIT_MAX_TOTAL_CALLS");
