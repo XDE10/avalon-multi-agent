@@ -120,12 +120,12 @@ final class ModelGateway {
     private static String circuitKey(String providerId,String model){return providerId+":"+model.toLowerCase(Locale.ROOT);}
     private static boolean failoverEligible(String outcome){
         return "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
+            ||"http_400".equals(outcome)||"http_404".equals(outcome)
             ||"http_408".equals(outcome)||"http_429".equals(outcome)||"http_500".equals(outcome)
             ||"http_502".equals(outcome)||"http_503".equals(outcome)||"http_504".equals(outcome)
             ||"http_524".equals(outcome);
     }
     private static final Pattern THINK_CLOSED=Pattern.compile("(?is)<think>.*?</think>");
-    private static final Pattern ACTION_JSON_KEY=Pattern.compile("\"(?:team|approve|fail|target)\"\\s*:");
 
     final int seat;
     final String model;
@@ -323,36 +323,13 @@ final class ModelGateway {
             });
         }
     }
-    private static String cleanModelText(String raw,String fallbackReasoning,boolean expectActionJson){
+    private static String cleanModelText(String raw){
         String text=raw==null?"":raw.strip();
-        if(!text.isEmpty()){
-            String withoutThink=THINK_CLOSED.matcher(text).replaceAll(" ").strip();
-            int unclosed=withoutThink.toLowerCase(Locale.ROOT).indexOf("<think>");
-            if(unclosed>=0){
-                String before=withoutThink.substring(0,unclosed).strip();
-                String after=withoutThink.substring(unclosed+7).strip();
-                if(expectActionJson && ACTION_JSON_KEY.matcher(after).find()){
-                    Map<?,?> extracted=Json.extractObject(after);
-                    if(extracted!=null)withoutThink=Json.stringify(extracted);
-                    else withoutThink=before;
-                }else{
-                    withoutThink=before;
-                }
-            }
-            if(!withoutThink.isBlank())return withoutThink;
-        }
-        // Only for structured JSON action calls (NEVER for public speech): if content was empty
-        // because a reasoning model placed its final {"approve":...}/{"team":...} inside reasoning_content,
-        // extract ONLY the validated JSON action object, never raw reasoning text.
-        if(expectActionJson && fallbackReasoning!=null && !fallbackReasoning.isBlank()
-            && ACTION_JSON_KEY.matcher(fallbackReasoning).find()){
-            Map<?,?> extracted=Json.extractObject(fallbackReasoning);
-            if(extracted!=null && (extracted.containsKey("team")||extracted.containsKey("approve")
-                ||extracted.containsKey("fail")||extracted.containsKey("target"))){
-                return Json.stringify(extracted);
-            }
-        }
-        return "";
+        if(text.isEmpty())return "";
+        String withoutThink=THINK_CLOSED.matcher(text).replaceAll(" ").strip();
+        int unclosed=withoutThink.toLowerCase(Locale.ROOT).indexOf("<think>");
+        if(unclosed>=0)withoutThink=withoutThink.substring(0,unclosed).strip();
+        return withoutThink;
     }
     private Attempt request(ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos,String toolName){
         return request(primaryProvider,route,system,user,temperature,maxTokens,requestTimeoutSec,deadlineNanos,toolName);
@@ -360,7 +337,6 @@ final class ModelGateway {
     private Attempt request(ProviderConfig provider,ApiFamily route,String system,String user,double temperature,int maxTokens,int requestTimeoutSec,long deadlineNanos,String toolName){
         Attempt a=new Attempt();a.route=route;a.providerId=provider.id;a.providerModel=provider.model;a.url=provider.endpointFor(route);
         long attemptStarted=System.nanoTime();
-        boolean expectActionJson=ACTION_JSON_KEY.matcher(user).find() || system.contains("合法 JSON 对象");
         try{
             long timeLeft=remainingMillis(deadlineNanos);
             if(timeLeft<1000){a.outcome="deadline_exhausted";return a;}
@@ -369,10 +345,7 @@ final class ModelGateway {
             if(provider.model.toLowerCase(Locale.ROOT).contains("deepseek"))
                 effectiveMaxTokens=Math.max(effectiveMaxTokens,boundedInt(System.getenv().getOrDefault("AVALON_DEEPSEEK_MIN_OUTPUT_TOKENS","640"),640,384,1024));
             final String payload;
-            String mode=System.getenv().getOrDefault("AVALON_NATIVE_TOOL_CALLING","auto");
-            boolean nativeTool=toolName!=null && ("1".equals(mode)
-                || (!"0".equals(mode) && !"false".equalsIgnoreCase(mode)
-                    && ((provider.go && official(provider.endpointFor(route))) || "juflow".equals(provider.id))));
+            boolean nativeTool=toolName!=null;
             a.nativeToolRequest=nativeTool;
             Map<String,Object> body;
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
@@ -424,10 +397,13 @@ final class ModelGateway {
                     ("allowance".equals(k)||"cost".equals(k)))a.usage.put("opencode_"+k,e.getValue());
             }
             if(nativeTool){
+                if(route==ApiFamily.ANTHROPIC_MESSAGES)a.finishReason=shortSafe(data.get("stop_reason"));
+                else if(route==ApiFamily.OPENAI_RESPONSES)a.finishReason=shortSafe(data.get("status"));
+                else if(data.get("choices") instanceof List<?> choices && !choices.isEmpty()
+                    && choices.get(0) instanceof Map<?,?> choice)a.finishReason=shortSafe(choice.get("finish_reason"));
                 GameToolCalling.Result tool=GameToolCalling.extract(data,route,toolName);
                 a.text=tool.json();
                 a.outcome=tool.success()?"success":"tool_"+tool.error();
-                a.finishReason="native_tool_call";
                 a.rawContentChars=a.text==null?0:a.text.length();
                 return a;
             }
@@ -473,7 +449,7 @@ final class ModelGateway {
                 }
             }
             a.rawContentChars=text.length();a.reasoningChars=reasoningFallback.length();
-            a.text=cleanModelText(text.toString(),reasoningFallback.toString(),expectActionJson);
+            a.text=cleanModelText(text.toString());
             a.outcome=a.text.isBlank()?"empty_or_unrecognized_output":"success";
         }catch(java.net.http.HttpTimeoutException e){a.outcome="timeout";a.exceptionType=e.getClass().getSimpleName();}
         catch(java.net.UnknownHostException e){a.outcome="dns_failure";a.exceptionType=e.getClass().getSimpleName();}
@@ -489,7 +465,8 @@ final class ModelGateway {
         // Never retry auth/permission denials or thread interruptions
         if("http_401".equals(outcome)||"http_403".equals(outcome)||"interrupted".equals(outcome)||"dns_failure".equals(outcome))return false;
         if(preflight){
-            return "empty_or_unrecognized_output".equals(outcome);
+            return outcome.startsWith("tool_") || "invalid_schema_or_content".equals(outcome)
+                || "empty_or_unrecognized_output".equals(outcome);
         }
         return outcome.startsWith("tool_") ||
                "empty_or_unrecognized_output".equals(outcome) ||
@@ -531,9 +508,10 @@ final class ModelGateway {
             return parsed != null && GameToolCalling.validArguments(toolName,parsed)
                 && (validator == null || validator.test(candidate));
         };
-        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName,primaryProvider,true);
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,
+            GameToolCalling.retryDirective(toolName,retryHint),toolName,primaryProvider,true);
     }
-    String completeFallbackToolValid(String system,String user,double temperature,int maxTokens,
+    String completeJuflowToolValid(String system,String user,double temperature,int maxTokens,
                                      Predicate<String> validator,String retryHint,String toolName){
         if(!GameToolCalling.supported(toolName))throw new IllegalArgumentException("Unregistered tool");
         if(juflowFallbackProvider==null)return null;
@@ -542,8 +520,8 @@ final class ModelGateway {
             return parsed != null && GameToolCalling.validArguments(toolName,parsed)
                 && (validator == null || validator.test(candidate));
         };
-        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,retryHint,toolName,
-            juflowFallbackProvider,false);
+        return completeValidInternal(system,user,temperature,maxTokens,schemaAndAction,
+            GameToolCalling.retryDirective(toolName,retryHint),toolName,juflowFallbackProvider,false);
     }
     private String completeValidInternal(String system,String user,double temperature,int maxTokens,
                          Predicate<String> validator,String retryHint,String toolName){
@@ -586,9 +564,7 @@ final class ModelGateway {
                 primaryCircuitOpen=true;
                 primaryFailureOutcome="previous_primary_failure_circuit_open";
             }
-            String activeTool=toolName;
-            boolean protocolFallback=false;
-            Attempt latest=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
+            Attempt latest=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,toolName);
             if("success".equals(latest.outcome) && validator!=null && !validator.test(latest.text)){
                 latest.outcome="invalid_schema_or_content";
             }
@@ -607,7 +583,7 @@ final class ModelGateway {
                 activeProvider=juflowFallbackProvider;
                 currentRoute=ApiFamily.CHAT_COMPLETIONS;
                 usedFallback=true;
-                Attempt alternate=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
+                Attempt alternate=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,toolName);
                 if("success".equals(alternate.outcome) && validator!=null && !validator.test(alternate.text))
                     alternate.outcome="invalid_schema_or_content";
                 if(alternate.sent){attempts.add(alternate.details());accountAttempt(activeProvider,alternate);}
@@ -638,9 +614,7 @@ final class ModelGateway {
                     latest=alt;
                     continue;
                 }
-                if("http_400".equals(latest.outcome) && activeTool!=null){
-                    activeTool=null;protocolFallback=true;
-                }else if(!isRetryableOutcome(latest.outcome,preflightMode))break;
+                if(!isRetryableOutcome(latest.outcome,preflightMode))break;
 
                 String prevOutcome=latest.outcome;
                 if("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome)||prevOutcome.startsWith("http_5")||"http_429".equals(prevOutcome)){
@@ -652,19 +626,20 @@ final class ModelGateway {
                 }
                 String retryUser=("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome))
                     ? compactPromptForRetry(user) : user;
-                if("invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && !retryHint.isBlank()){
+                if(toolName!=null){
+                    retryUser=retryUser+"\n"+GameToolCalling.retryDirective(toolName,retryHint);
+                }else if("invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && !retryHint.isBlank()){
                     retryUser=retryUser+"\n"+retryHint;
                 }else if("empty_or_unrecognized_output".equals(prevOutcome)){
-                    retryUser=retryUser+"\n请务必直接给出简短的最终可见文本或要求的JSON，不要输出思考过程，不要留空。";
+                    retryUser=retryUser+"\n请直接给出简短、完整的最终自然语言回答，不要输出思考过程或留空。";
                 }else if("timeout".equals(prevOutcome)){
-                    retryUser=retryUser+"\n请直接给出最终简明结果，省略冗长推理。";
+                    retryUser=retryUser+"\n请直接给出最终简明自然语言结果，省略冗长推理。";
                 }
                 int retryTokens="empty_or_unrecognized_output".equals(prevOutcome)
                     ? Math.max(896,maxTokens*3) : Math.max(512,maxTokens*2);
                 int retryTimeout="timeout".equals(prevOutcome)
                     ? Math.min(45,timeout+6) : timeout;
-                double retryTemp="invalid_schema_or_content".equals(prevOutcome) && retryHint!=null && retryHint.contains("重复")
-                    ? Math.min(0.92,temperature+0.12) : temperature;
+                double retryTemp=temperature;
                 Attempt retry=request(activeProvider,currentRoute,system,retryUser,retryTemp,retryTokens,retryTimeout,deadlineNanos,activeTool);
                 if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text))
                     retry.outcome="invalid_schema_or_content";
@@ -688,7 +663,6 @@ final class ModelGateway {
                 }else unknownUsage++;
             }
             usage.put("input_tokens",inTotal);usage.put("output_tokens",outTotal);
-            usage.put("native_to_legacy_protocol_fallback",protocolFallback);
             usage.put("usage_reported_attempts",knownUsage);usage.put("usage_missing_attempts",unknownUsage);
             lastUsageComplete=unknownUsage==0 && !attempts.isEmpty();
             effectiveRoute=latest.route.name();actualOfficial=official(latest.url);
@@ -702,6 +676,7 @@ final class ModelGateway {
         entry.put("fallback_used",usedFallback);entry.put("primary_circuit_open",primaryCircuitOpen);
         if(!primaryFailureOutcome.isBlank())entry.put("primary_failure_outcome",primaryFailureOutcome);
         if(toolName!=null)entry.put("requested_tool",toolName);
+        entry.put("native_tool_required",toolName!=null);
         entry.put("family",family.name());entry.put("effective_family",effectiveRoute);
         entry.put("session",session);entry.put("call_index",call);
         entry.put("endpoint_official",actualOfficial);

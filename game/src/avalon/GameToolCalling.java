@@ -25,6 +25,16 @@ final class GameToolCalling {
             default -> throw new IllegalArgumentException("Unsupported action: "+action);
         };
     }
+    static String actionDirective(String name) {
+        if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
+        return "本次行动必须通过请求中提供的唯一原生工具“"+name+"”提交。只调用该工具一次；不要用普通文本代替工具调用，也不要在普通文本中输出行动参数。";
+    }
+    static String retryDirective(String name,String constraint) {
+        if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
+        StringBuilder prompt=new StringBuilder("上一次未能得到符合要求的原生工具调用。请再次调用唯一允许的工具“"+name+"”，且只调用一次。");
+        if(constraint!=null && !constraint.isBlank())prompt.append(" 额外约束：").append(constraint.trim());
+        return prompt.toString();
+    }
     private static Map<String,Object> parameters(String name) {
         if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
         LinkedHashMap<String,Object> properties=new LinkedHashMap<>();
@@ -65,13 +75,15 @@ final class GameToolCalling {
             request.put("tools",List.of(Map.of("type","function","name",name,
                 "description",desc,"parameters",schema,"strict",false)));
             request.put("tool_choice",Map.of("type","function","name",name));
+            request.put("parallel_tool_calls",false);
         } else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES) {
             request.put("tools",List.of(Map.of("name",name,"description",desc,"input_schema",schema)));
-            request.put("tool_choice",Map.of("type","tool","name",name));
+            request.put("tool_choice",Map.of("type","tool","name",name,"disable_parallel_tool_use",true));
         } else {
             request.put("tools",List.of(Map.of("type","function",
                 "function",Map.of("name",name,"description",desc,"parameters",schema))));
             request.put("tool_choice",Map.of("type","function","function",Map.of("name",name)));
+            request.put("parallel_tool_calls",false);
         }
     }
 
@@ -88,14 +100,20 @@ final class GameToolCalling {
         if(!supported(expectedName))return error("unsupported_tool");
         ArrayList<Map<?,?>> calls=new ArrayList<>();
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES) {
+            if(!"completed".equals(data.get("status")))return error("invalid_response_status");
             if(data.get("output") instanceof List<?> output)for(Object part:output)
-                if(part instanceof Map<?,?> p && "function_call".equals(p.get("type")))calls.add(p);
+                if(part instanceof Map<?,?> p && "function_call".equals(p.get("type"))){
+                    if(!"completed".equals(p.get("status")))return error("incomplete_function_call");
+                    calls.add(p);
+                }
         } else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES) {
+            if(!"tool_use".equals(data.get("stop_reason")))return error("invalid_stop_reason");
             if(data.get("content") instanceof List<?> content)for(Object part:content)
                 if(part instanceof Map<?,?> p && "tool_use".equals(p.get("type")))calls.add(p);
         } else {
             if(data.get("choices") instanceof List<?> choices && choices.size()==1
                 && choices.get(0) instanceof Map<?,?> choice && choice.get("message") instanceof Map<?,?> msg) {
+                if(!"tool_calls".equals(choice.get("finish_reason")))return error("invalid_finish_reason");
                 if(msg.get("tool_calls") instanceof List<?> tools){
                     // Reject malformed or extra invocations rather than silently ignoring
                     // non-map entries that could hide additional tool actions.
