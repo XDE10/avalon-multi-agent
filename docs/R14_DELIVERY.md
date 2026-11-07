@@ -12,7 +12,7 @@ Windows 工作根目录为 D:\Avalon\avalon-multi-agent。生成的报告、日�
 
 1. Git Bash：cd /d/Avalon/avalon-multi-agent && bash scripts/verify_all.sh；报告自动定位并打印结尾。
 2. 启动 game/scripts/run.sh，访问游戏本地地址，真人 #1 与 5 个 AI 开局；身份牌、阶段讨论、初次提名、队长听取质询后复核/改选、秘密投票、任务杯、刺杀和终局。可解释 Java 裁判对每个阶段和秘密信息的权限约束。
-3. 用 agent-tests/scripts/run_10_real_games.sh 展示真正六模型无人值守博弈；先冒烟再十局，并展示 scripts/watch_progress.sh 实时进度。
+3. 先在仓库根目录创建并编辑 `.env`，确认 `AVALON_REAL_GAMES=1`，再运行 `cd agent-tests && bash scripts/run_10_real_games.sh` 做一局真实六模型冒烟；审查报告后才增加局数。
 4. 用 R122EvidenceTests 展示第 4 轮成员 [1,2,6] 的权威事实与虚假发言对照，并展示每 Agent 独立的信念改变。
 5. 展示离线压力测试、HTTP 对局、十局真实模型统计、成本与重试指标（只在确实运行且有数据时展示）。
 
