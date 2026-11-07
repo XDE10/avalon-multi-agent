@@ -35,5 +35,7 @@ run java -cp agent-tests/bin avalon.ToolCallingTests
 run java -cp game/bin avalon.ToolCallingFuzzTests 1000 "$SEED"
 run java -cp agent-tests/bin avalon.ToolCallingFuzzTests 1000 "$((SEED+1))"
 run python3 agent-tests/scripts/test_native_tool_http.py
+run python3 agent-tests/scripts/test_go_preflight_denied.py
+run python3 agent-tests/scripts/test_preflight_429_diagnostics.py
 STATUS=PASS
 echo "PASS: 4,000 complete offline games, 2,000 native Tool Calling fuzz cases, local HTTP tests." | tee -a "$OUT"
