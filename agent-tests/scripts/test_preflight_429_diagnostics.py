@@ -38,6 +38,10 @@ class Handler(BaseHTTPRequestHandler):
                 "x-ratelimit-remaining-tokens": "1024",
                 "x-request-id": "mock-request-429"
             }
+        elif scenario == "candidate_400_then_success" and index == 1:
+            status = 400
+            payload = {"error": {"code": "unsupported_model", "type": "invalid_request"}}
+            headers = {}
         else:
             status = 200
             if self.path.endswith("/responses"):
@@ -70,11 +74,12 @@ server = Server(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 try:
-    for scenario in ("first_429", "missing_usage"):
+    for scenario in ("first_429", "missing_usage", "candidate_400_then_success"):
         with tempfile.TemporaryDirectory(dir=str(RUNTIME)) as temp:
             state.update(scenario=scenario, requests=0)
             base = f"http://127.0.0.1:{server.server_port}"
             audit = Path(temp) / "events.jsonl"
+            assignments = Path(temp) / "effective_models.env"
             env = os.environ.copy()
             for seat in range(1, 7):
                 env.pop(f"AVALON_SEAT_{seat}_MODEL", None)
@@ -86,6 +91,7 @@ try:
                 "OPENCODE_GO_RESPONSES_ENDPOINT": base + "/responses",
                 "AVALON_ALLOW_TEST_ENDPOINT": "1",
                 "AVALON_AUDIT_FILE": str(audit),
+                "AVALON_EFFECTIVE_MODELS_FILE": str(assignments),
                 "AVALON_AUDIT_PRIVATE_PROMPTS": "0",
                 "AVALON_AUDIT_COST_STOP_USD": "2.00",
                 "AVALON_AI_TIMEOUT_SECONDS": "5",
@@ -97,9 +103,10 @@ try:
             assert proc.returncode == 3, (scenario, proc.returncode, proc.stdout, proc.stderr)
             events = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
             calls = [event for event in events if event.get("kind") == "model_call"]
-            assert len(calls) == 6, (scenario, len(calls), proc.stdout, proc.stderr)
+            expected_calls = 7 if scenario == "candidate_400_then_success" else 6
+            assert len(calls) == expected_calls, (scenario, len(calls), proc.stdout, proc.stderr)
             assert {event.get("seat") for event in calls} == set(range(1, 7)), calls
-            assert state["requests"] == 6, (scenario, state["requests"])
+            assert state["requests"] == expected_calls, (scenario, state["requests"])
 
             if scenario == "first_429":
                 seat1 = next(event for event in calls if event["seat"] == 1)
@@ -119,6 +126,17 @@ try:
                 assert summary["nominal_cost_is_lower_bound"] is True, summary
                 assert "rate_limit_rpm" in report, report
                 print("PASS preflight continues all seats after unknown-usage 429; captures safe rate-limit diagnostics and accounts for preflight usage")
+            elif scenario == "candidate_400_then_success":
+                seat1 = [event for event in calls if event["seat"] == 1]
+                assert [event["model"] for event in seat1] == ["gpt-6-luna", "gpt-5.4-nano"], seat1
+                assert [event["outcome"] for event in seat1] == ["http_400", "success"], seat1
+                assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
+                assert not assignments.exists(), "unsafe partial assignments must not be persisted"
+                summary, report = analyze(audit)
+                assert summary["preflight_usage_unknown_attempts"] == 1, summary
+                assert summary["preflight_cost_safe"] is False, summary
+                assert "unknown usage" in proc.stderr.lower(), proc.stderr
+                print("PASS preflight refuses live-game launch after unknown-usage failed candidate, even when paid/free alternate succeeds")
             else:
                 seat3 = next(event for event in calls if event["seat"] == 3)
                 assert seat3["outcome"] == "success" and seat3["usage_complete"] is False, seat3
