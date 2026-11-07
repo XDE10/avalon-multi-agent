@@ -94,6 +94,7 @@ try:
                 "AVALON_EFFECTIVE_MODELS_FILE": str(assignments),
                 "AVALON_AUDIT_PRIVATE_PROMPTS": "0",
                 "AVALON_AUDIT_COST_STOP_USD": "2.00",
+                "AVALON_ALLOW_PAID_MODEL_FALLBACK": "1",
                 "AVALON_AI_TIMEOUT_SECONDS": "5",
             })
             proc = subprocess.run(
