@@ -260,6 +260,10 @@ final class ModelGateway {
             m.put("latency_ms",latencyMs);m.put("request_sent",sent);
             m.put("native_tool_request",nativeToolRequest);
             m.put("provider",providerId);m.put("provider_model",providerModel);
+            if("juflow".equals(providerId)){
+                m.put("input_usd_per_million",envUsd("JUFLOW_INPUT_USD_PER_MILLION"));
+                m.put("output_usd_per_million",envUsd("JUFLOW_OUTPUT_USD_PER_MILLION"));
+            }
             m.put("usage_reported",usageKnown);m.put("usage",new LinkedHashMap<>(usage));
             m.put("content_chars",rawContentChars);m.put("reasoning_chars",reasoningChars);
             if(!finishReason.isBlank())m.put("finish_reason",finishReason);
