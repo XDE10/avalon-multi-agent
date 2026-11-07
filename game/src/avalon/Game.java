@@ -240,7 +240,8 @@ public final class Game {
     private List<Integer> parseTeam(String str){
         if(str==null||str.isBlank())throw new IllegalArgumentException("请选择队员");
         LinkedHashSet<Integer> s=new LinkedHashSet<>();
-        for(String part:str.split(",")){
+        // Preserve trailing empty fields: "1,2," is malformed, not team [1,2].
+        for(String part:str.split(",",-1)){
             int seat;
             try {seat=Integer.parseInt(part.trim());}catch(Exception e){throw new IllegalArgumentException("队员编号无效");}
             if(seat<1||seat>6||!s.add(seat))throw new IllegalArgumentException("队员编号重复或越界");
