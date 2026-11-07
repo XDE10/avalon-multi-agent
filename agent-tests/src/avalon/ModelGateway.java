@@ -468,6 +468,8 @@ final class ModelGateway {
             :System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(decisionBudgetMillis());
         String effectiveRoute=preferredFamily.name();
         boolean actualOfficial=go?official(goEndpoint(preferredFamily)):official(endpoint);
+        boolean followupBlockedByCostGuard=false;
+        String followupNotSentOutcome="";
         lastUsageComplete=false;
         if(!enabled())outcome="not_configured";
         else if(call>maxCalls)outcome="quota_calls_exhausted";
@@ -475,8 +477,6 @@ final class ModelGateway {
             ApiFamily currentRoute=preferredFamily;
             String activeTool=toolName;
             boolean protocolFallback=false;
-            boolean followupBlockedByCostGuard=false;
-            String followupNotSentOutcome="";
             Attempt latest=request(currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,activeTool);
             if("success".equals(latest.outcome) && validator!=null && !validator.test(latest.text)){
                 latest.outcome="invalid_schema_or_content";
