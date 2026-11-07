@@ -22,7 +22,7 @@ The repository already ignores the real `.env` file. Create it once from the com
 bash scripts/setup_env.sh
 ```
 
-Open the repository-root `.env` file (at `D:\\Avalon\\avalon-multi-agent\\.env` on the Windows setup), put your **rotated OpenCode Go key** after `OPENCODE_GO_API_KEY=`, and save. Do not put the key in GitHub, Java source, a command line, or chat. The `.env.example` starts with `AVALON_REAL_GAMES=1` and conservative request/cost estimates for the first live smoke test.
+Open the repository-root `.env` file (at `D:\Avalon\avalon-multi-agent\.env` on the Windows setup), put your **rotated OpenCode Go key** after `OPENCODE_GO_API_KEY=`, and save. Do not put the key in GitHub, Java source, a command line, or chat. The `.env.example` starts with `AVALON_REAL_GAMES=1` and conservative request/cost estimates for the first live smoke test.
 
 Both `game/scripts/run.sh` and `agent-tests/scripts/run_10_real_games.sh` load this repository-root `.env` automatically. The PowerShell Web launcher loads it too. Existing environment variables exported in the terminal take precedence over `.env`. The loader parses values as data (it does not execute shell commands). Build and offline CI scripts do not load `.env` and never make paid API calls.
 
