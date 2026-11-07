@@ -37,6 +37,7 @@ python scripts/test_r12_resilience.py
 python scripts/test_preflight_auto_replacement.py
 
 # Live API run (1 game smoke test first, then 10 games):
+# The launcher automatically reads ../.env; no key copy/paste is needed.
 AVALON_REAL_GAMES=1 bash scripts/run_10_real_games.sh
 bash scripts/run_10_real_games.sh
 ```
