@@ -26,6 +26,12 @@ jobs:
         run: |
           java -cp agent-tests/bin avalon.ToolCallingTests
           java -cp game/bin avalon.ToolCallingTests
+      - name: Native tool calling HTTP integration and error injection
+        working-directory: agent-tests
+        env:
+          OPENCODE_GO_API_KEY: ''
+          GLM_API_KEY: ''
+        run: python3 scripts/test_native_tool_http.py
       - name: R12.2 ledger, belief and negotiation regressions
         run: |
           java -cp game/bin avalon.R122EvidenceTests
