@@ -170,6 +170,56 @@ def analyze(path:Path):
           'nominal_estimated_usd':round(estimate,5),
           'opencode_allowance_raw_samples':r['reported_allowance'][-3:],
         }
+    # Preflight calls are real billable HTTP requests too. Include reported usage
+    # in the total; unknown error-response usage remains explicitly a lower bound.
+    preflight_input_tokens=0
+    preflight_output_tokens=0
+    preflight_unknown_usage=0
+    preflight_cost=0.0
+    preflight_unknown_priced_models=[]
+    preflight_diagnostics=[]
+    for event in preflight:
+        model=event.get('model','unknown')
+        rate=RATES.get(model)
+        attempts=event.get('attempts') or []
+        model_in=0
+        model_out=0
+        for attempt in attempts:
+            if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:
+                continue
+            if attempt.get('usage_reported') is True:
+                in_tokens=int(attempt.get('input_tokens',0) or 0)
+                out_tokens=int(attempt.get('output_tokens',0) or 0)
+                preflight_input_tokens+=in_tokens
+                preflight_output_tokens+=out_tokens
+                model_in+=in_tokens
+                model_out+=out_tokens
+            else:
+                preflight_unknown_usage+=1
+        if rate is None:
+            if model not in preflight_unknown_priced_models:
+                preflight_unknown_priced_models.append(model)
+        else:
+            preflight_cost+=(model_in*rate[0]+model_out*rate[1])/1_000_000.0
+        last=attempts[-1] if attempts and isinstance(attempts[-1],dict) else {}
+        diag=last.get('response_diagnostics') or {}
+        preflight_diagnostics.append({
+            'seat':event.get('seat'),'model':model,'outcome':event.get('outcome'),
+            'http_status':event.get('http_status'),
+            'error_code':last.get('error_code'),'error_type':last.get('error_type'),
+            'provider_error_classification':last.get('provider_error_classification'),
+            'retry_after':diag.get('retry-after'),
+            'remaining_requests':diag.get('x-ratelimit-remaining-requests') or diag.get('ratelimit-remaining'),
+            'remaining_tokens':diag.get('x-ratelimit-remaining-tokens'),
+            'usage_complete':event.get('usage_complete'),
+            'input_tokens':event.get('usage',{}).get('input_tokens',0),
+            'output_tokens':event.get('usage',{}).get('output_tokens',0),
+        })
+    cost+=preflight_cost
+    total_unknown_usage+=preflight_unknown_usage
+    for model in preflight_unknown_priced_models:
+        if model not in unknown_priced_models:
+            unknown_priced_models.append(model)
     required_preflight=6 if any(g['seat_1_mode']=='model' for g in per_game) or any(e.get('seat')==1 for e in preflight) else 5
     preflight_by_seat={}
     for event in preflight:
@@ -184,6 +234,11 @@ def analyze(path:Path):
       'disclaimer':'Six independent agents may use five model IDs because seats 2/6 share DeepSeek. Seat #1 is simulated, not a human. All-live requires zero model errors and zero agent fallbacks.',
       'preflight_calls':len(preflight),'preflight_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is True for e in successful_last),
       'preflight_mock_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is False for e in successful_last),
+      'preflight_input_tokens':preflight_input_tokens,
+      'preflight_output_tokens':preflight_output_tokens,
+      'preflight_usage_unknown_attempts':preflight_unknown_usage,
+      'preflight_nominal_estimated_usd':round(preflight_cost,5),
+      'preflight_diagnostics':preflight_diagnostics,
       'games_started':len(per_game),'games_completed':sum(x['completed'] for x in per_game),
       'games_full_six_model':sum(x['strict_full_model_game'] and x['seat_1_mode']=='model' for x in per_game),
       'games_full_five_model_script_baseline':sum(x['strict_full_model_game'] and x['seat_1_mode']=='script' for x in per_game),
