@@ -69,7 +69,7 @@ try:
         tmp=Path(td)
         expected={
             'usage':(3,60,120,'success'),
-            'http_cap':(1,10,20,'global_test_http_budget_exhausted'),
+            'http_cap':(1,10,20,'http_502'),
             'slow_recover':(3,60,120,'success'),
             'timeout_timeout_recover':(3,30,60,'success'),
             'empty':(2,30,60,'success'),
@@ -115,16 +115,21 @@ try:
                 assert ms<2900,(case,ms)
                 assert call['physical_http_requests']<=2,call
                 assert call['outcome']!='success',call
-            elif case=='429_unknown':
+            if case=='http_cap':
+                assert call['followup_not_sent_outcome']=='global_test_http_budget_exhausted',call
+                assert call['physical_http_requests']==1,call
+            if case=='429_unknown':
                 assert call['physical_http_requests']==1,call
                 assert call['outcome']=='http_429',call
                 assert call['http_status']==429,call
                 assert call['followup_blocked_by_cost_guard'] is True,call
                 assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
                 assert call['usage']['usage_missing_attempts']==1,call
-            elif case=='cost_stop':
+            if case=='cost_stop':
                 assert call['physical_http_requests']==1,call
-                assert call['outcome']=='cost_budget_stop_or_usage_unknown',call
+                assert call['outcome']=='http_502',call
+                assert call['followup_blocked_by_cost_guard'] is True,call
+                assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
             if case=='invalid_vote':
                 invalid=[r for r in rows if r.get('kind')=='model_validation_failure']
                 fallbacks=[r for r in rows if r.get('kind')=='agent_fallback']
