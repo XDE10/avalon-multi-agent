@@ -18,10 +18,11 @@ try:
             'OPENCODE_GO_CHAT_ENDPOINT':f'http://127.0.0.1:{server.server_port}/chat',
             'OPENCODE_GO_MESSAGES_ENDPOINT':f'http://127.0.0.1:{server.server_port}/messages',
             'OPENCODE_GO_RESPONSES_ENDPOINT':f'http://127.0.0.1:{server.server_port}/responses',
-            'AVALON_ALLOW_TEST_ENDPOINT':'1','AVALON_AUDIT_FILE':tmp+'/events.jsonl'}
+            'AVALON_ALLOW_TEST_ENDPOINT':'1','AVALON_AUDIT_FILE':tmp+'/events.jsonl',
+            'AVALON_AUDIT_COST_STOP_USD':'2.00'}
         p=subprocess.run(['java','-Dfile.encoding=UTF-8','-cp','bin','avalon.GoPreflight'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=30)
         assert p.returncode==3, p.stdout+p.stderr
         events=[json.loads(row) for row in Path(tmp+'/events.jsonl').read_text().splitlines()]
         assert len(events)==6 and all(e['outcome']=='http_403' for e in events),events
-        print('PASS: provider 403 is captured for all 6 models; fail-fast preflight exits nonzero')
+        print('PASS: provider 403 is captured for all 6 models; preflight continues all seats after unknown-usage 403s, then exits nonzero')
 finally:server.shutdown()
