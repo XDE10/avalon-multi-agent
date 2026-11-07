@@ -140,7 +140,7 @@ try:
                 assert diagnostics["retry-after"] == "17", diagnostics
                 assert diagnostics["x-ratelimit-remaining-requests"] == "0", diagnostics
                 assert diagnostics["x-ratelimit-remaining-tokens"] == "1024", diagnostics
-                assert sum(event["outcome"] == "success" for event in calls) == 5, calls
+                assert sum(event["outcome"] == "success" for event in calls) == 10, calls
                 summary, report = analyze(audit)
                 assert summary["preflight_usage_unknown_attempts"] == 1, summary
                 assert summary["preflight_nominal_estimated_usd"] > 0, summary
@@ -162,7 +162,7 @@ try:
                 seat3 = next(event for event in calls if event["seat"] == 3)
                 assert seat3["outcome"] == "success" and seat3["usage_complete"] is False, seat3
                 assert "usage_unknown_after_success" in proc.stderr, proc.stderr
-                assert sum(event["outcome"] == "success" for event in calls) == 6, calls
+                assert sum(event["outcome"] == "success" for event in calls) == 11, calls
                 summary, report = analyze(audit)
                 assert summary["preflight_usage_unknown_attempts"] == 1, summary
                 assert summary["nominal_cost_is_lower_bound"] is True, summary

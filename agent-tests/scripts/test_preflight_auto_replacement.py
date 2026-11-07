@@ -29,9 +29,9 @@ class Handler(BaseHTTPRequestHandler):
             if 'tools' in req:
                 tool=req['tools'][0]
                 name=tool.get('name') or tool.get('function',{}).get('name')
-                size_match=re.search(r'恰好\\s*(\\d+)\\s*位',prompt)
+                size_match=re.search(r'恰好\s*(\\d+)\s*位',prompt)
                 size=int(size_match.group(1)) if size_match else 2
-                pool_match=re.search(r'必须从这些席位\\s*\\[([0-9, ]+)\\]',prompt)
+                pool_match=re.search(r'必须从这些席位\s*\\[([0-9, ]+)\\]',prompt)
                 pool=[int(x) for x in pool_match.group(1).split(',')] if pool_match else [1,2,3,4,5,6]
                 if name in ('propose_team','review_team'):
                     args={'team':pool[:size]}
@@ -39,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif name=='cast_vote':args={'approve':True}
                 elif name=='submit_quest':args={'fail':False}
                 elif name=='assassinate':
-                    m=re.search(r'合法席位\\s*\\[([0-9, ]+)\\]',prompt)
+                    m=re.search(r'合法席位\s*\\[([0-9, ]+)\\]',prompt)
                     args={'target':int(m.group(1).split(',')[0]) if m else 2}
                 else:raise AssertionError(name)
                 if family=='responses':
