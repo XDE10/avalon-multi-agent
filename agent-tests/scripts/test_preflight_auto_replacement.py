@@ -47,6 +47,7 @@ try:
              'AVALON_ALLOW_TEST_ENDPOINT':'1','AVALON_AUDIT_FILE':str(audit),
              'AVALON_AUDIT_PRIVATE_PROMPTS':'0','AVALON_AI_TIMEOUT_SECONDS':'5',
              'AVALON_EFFECTIVE_MODELS_FILE':str(outfile)}
+        env.pop('AVALON_AUDIT_COST_STOP_USD',None)
         for index in range(1,7):env.pop('AVALON_SEAT_'+str(index)+'_MODEL',None)
         probe=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=str(ROOT),env=env,capture_output=True,text=True,timeout=30)
         assert probe.returncode==0,(probe.stdout,probe.stderr)
