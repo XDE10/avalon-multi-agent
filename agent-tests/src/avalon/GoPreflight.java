@@ -46,7 +46,7 @@ public final class GoPreflight {
             System.exit(2);
         }
         if(fallbackRequested && ModelGateway.costGuardEnabled()
-            && !(ModelGateway.envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && ModelGateway.envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0)){
+            && !ModelGateway.juflowCostRatesConfigured()){
             System.err.println("FAIL: configure JUFLOW_INPUT_USD_PER_MILLION and JUFLOW_OUTPUT_USD_PER_MILLION from the Juflow model pricing page before enabling the USD cost stop guard.");
             System.exit(2);
         }
