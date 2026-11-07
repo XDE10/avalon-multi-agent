@@ -52,6 +52,9 @@ if ($stopUsd -gt 0) {
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
 try {
     $plainKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+    if ([string]::IsNullOrWhiteSpace($plainKey) -or $plainKey -ne $plainKey.Trim() -or $plainKey -match '[\r\n]') {
+        throw "The API key is blank or contains line breaks/outer whitespace; .env was not modified."
+    }
     $inputRateText = if ($parsedInput -gt 0) { $parsedInput.ToString("0.########", [Globalization.CultureInfo]::InvariantCulture) } else { "" }
     $outputRateText = if ($parsedOutput -gt 0) { $parsedOutput.ToString("0.########", [Globalization.CultureInfo]::InvariantCulture) } else { "" }
     $updates = [ordered]@{
