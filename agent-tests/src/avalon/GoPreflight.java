@@ -78,6 +78,13 @@ public final class GoPreflight {
             }
             if(!seatOk) ok=false;
         }
+        // A failed candidate can still have incurred an unpriced/unknown HTTP attempt.
+        // The preflight runs in a separate JVM from the game, so carry this safety
+        // decision here instead of silently resetting the static cost state at launch.
+        if(ModelGateway.costGuardEnabled() && ModelGateway.hasUnknownUsage()) {
+            System.err.println("FAIL: at least one preflight HTTP attempt had unknown usage; configured cost stop guard refuses to start live games.");
+            ok=false;
+        }
         if(!ok) {
             System.err.println("PREFLIGHT_FAILED: remaining seats were checked where safe; no live games were started.");
             System.exit(3);
