@@ -38,6 +38,12 @@ jobs:
           OPENCODE_GO_API_KEY: ''
           JUFLOW_API_KEY: ''
         run: python3 scripts/test_juflow_failover.py
+      - name: Paid MiMo seat 4 and no-free-downgrade preflight regression
+        working-directory: agent-tests
+        env:
+          OPENCODE_GO_API_KEY: ''
+          GLM_API_KEY: ''
+        run: python3 scripts/test_preflight_auto_replacement.py
       - name: R12.2 ledger, belief and negotiation regressions
         run: |
           java -cp game/bin avalon.R122EvidenceTests
@@ -62,3 +68,4 @@ jobs:
           java -cp bin avalon.PersonaTests
           java -cp bin avalon.InteractionTests
           java -cp bin avalon.OpenCodeModelTests
+          java -cp game/bin avalon.OpenCodeModelTests
