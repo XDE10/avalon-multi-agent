@@ -7,13 +7,14 @@ TMP="$(mktemp -d "$ROOT/runtime/env-loader-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 SENTINEL="$TMP/command-must-not-run"
-cat > "$TMP/test.env" <<EOF
+cat > "$TMP/test.env" <<'EOF'
 OPENCODE_GO_API_KEY="file-key-for-test-only"
 JUFLOW_API_KEY='juflow-key-for-test-only'
 AVALON_PROVIDER=opencode_go
 AVALON_AUDIT_COST_STOP_USD=0
-GLM_API_KEY='$(touch $SENTINEL)'
+GLM_API_KEY='$(touch SENTINEL_PLACEHOLDER)'
 EOF
+sed -i "s|SENTINEL_PLACEHOLDER|$SENTINEL|" "$TMP/test.env"
 
 # .env is loaded automatically; values are data, not shell code.
 loaded="$(
