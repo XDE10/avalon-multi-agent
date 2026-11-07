@@ -64,7 +64,7 @@ cd "$ROOT"
 # Chinese filenames in audit paths require a UTF-8 locale on Linux/WSL.
 if locale -a 2>/dev/null | grep -qi '^C\.utf8$\|^C\.UTF-8$'; then export LC_ALL=C.UTF-8; fi
 bash scripts/build.sh
-printf '\n[1/3] Go API model preflight (six seats); each seat is checked even if another model fails. No live game starts unless every required model passes.\n'
+printf '\n[1/3] Go API preflight (six seats) plus Juflow native-tool fallback probe for DeepSeek seats 2/6; no live game starts unless every required route passes.\n'
 set +e
 java -Dfile.encoding=UTF-8 -Djava.io.tmpdir="$ROOT/runtime" -cp bin avalon.GoPreflight 2>&1 \
     | tee "$AUDIT_DIR/preflight.log" "$ROOT/logs/latest_preflight.log"
