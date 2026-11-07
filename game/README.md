@@ -18,16 +18,22 @@
 
 价格为 2026-11-06 参考值，**以服务商账单为准**。OpenCode Go 有每模型独立额度和 5 小时／周／月滚动限制。其官方文档说明 Go 主要设计用于编程代理流量；把它用于非编程桌游智能体可能不属于服务商支持的典型用途，务必先确认该使用场景被允许。不保证请求能通过，也不会规避其限制。
 
-### WSL / Git Bash：安全输入密钥（不会写入工程或命令历史）
+### 推荐：使用仓库根目录 `.env`，不必每次 export
+
+从仓库根目录执行一次：
 
 ```bash
-export AVALON_PROVIDER=opencode_go
-read -r -s -p 'OpenCode Go API Key: ' OPENCODE_GO_API_KEY; echo
-export OPENCODE_GO_API_KEY
-bash scripts/run.sh
+cd /d/Avalon/avalon-multi-agent
+bash scripts/setup_env.sh
 ```
 
-API Key 只由 Java 进程读取环境变量。**不要写进 `.java`、`.json`、截图、README、Git 或导出的 ZIP。** 如密钥曾经在聊天中明文发送，建议在控制台轮换旧密钥再使用新密钥。
+编辑仓库根目录的 `.env`，填写 `OPENCODE_GO_API_KEY=你的新密钥`，并保留 `AVALON_PROVIDER=opencode_go`。然后启动网页游戏：
+
+```bash
+bash game/scripts/run.sh
+```
+
+Git Bash 和 PowerShell 启动器都会自动读取同一份仓库根目录 `.env`。真实 `.env` 已被 Git 忽略，只有 `.env.example` 会提交。不要把密钥放进源码、README、GitHub 或聊天；此前在聊天中粘贴过的密钥应先轮换。
 
 可以通过 `AVALON_SEAT_2_MODEL` ... `AVALON_SEAT_6_MODEL` 逐个覆盖模型 ID，例如：
 
