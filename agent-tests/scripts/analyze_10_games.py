@@ -55,7 +55,8 @@ def analyze(path:Path):
         'failures':collections.Counter(),'in_tokens':0,'out_tokens':0,'latencies':[],'reported_allowance':[],
         'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter(),
         'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0,
-        'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0
+        'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0,
+        'providers':set()
     })
     provider_aggregated=collections.defaultdict(lambda:{
         'requests':0,'successes':0,'failures':collections.Counter(),'input_tokens':0,
@@ -166,6 +167,7 @@ def analyze(path:Path):
                 for attempt in sent_rows:
                     provider_id=attempt.get('provider','unknown')
                     provider_model=attempt.get('provider_model') or e.get('effective_model') or e.get('model','unknown')
+                    a['providers'].add(provider_id)
                     pa=provider_aggregated[provider_id]
                     pa['requests']+=1
                     pa['models'].add(provider_model)
@@ -244,12 +246,14 @@ def analyze(path:Path):
     unknown_priced_models=[]
     for model,r in aggregated.items():
         rate=RATES.get(model,(0,0))
-        estimate=(r['in_tokens']*rate[0]+r['out_tokens']*rate[1])/1_000_000
-        cost+=estimate
+        estimate=0.0 if 'juflow' in r['providers'] else (r['in_tokens']*rate[0]+r['out_tokens']*rate[1])/1_000_000
+        if 'juflow' not in r['providers']:cost+=estimate
         total_unknown_usage+=r['usage_missing_attempts']
         if model not in RATES:unknown_priced_models.append(model)
         model_stats[model]={
           'calls':r['attempts'],'success':r['successes'],
+          'providers':sorted(r['providers']),
+          'provider_cost_breakdown_required':'juflow' in r['providers'],
           'recovered_via_retry':r['recovered_via_retry'],
           'physical_http_requests':r['physical_requests'],
           'cost_guard_blocked_calls':r['cost_guard_blocked_calls'],
@@ -278,34 +282,43 @@ def analyze(path:Path):
     preflight_diagnostics=[]
     for event in preflight:
         model=event.get('model','unknown')
-        rate=RATES.get(model)
         attempts=event.get('attempts') or []
-        model_in=0
-        model_out=0
+        event_in=0
+        event_out=0
         for attempt in attempts:
             if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:
                 continue
+            provider_id=attempt.get('provider','unknown')
+            provider_model=attempt.get('provider_model') or model
             if attempt.get('usage_reported') is True:
                 in_tokens=int(attempt.get('input_tokens',0) or 0)
                 out_tokens=int(attempt.get('output_tokens',0) or 0)
                 preflight_input_tokens+=in_tokens
                 preflight_output_tokens+=out_tokens
-                model_in+=in_tokens
-                model_out+=out_tokens
+                event_in+=in_tokens
+                event_out+=out_tokens
+                if provider_id=='juflow':
+                    ri=attempt.get('input_usd_per_million')
+                    ro=attempt.get('output_usd_per_million')
+                    rate=(float(ri),float(ro)) if isinstance(ri,(int,float)) and isinstance(ro,(int,float)) and ri>0 and ro>0 else None
+                else:
+                    rate=RATES.get(provider_model)
+                if rate is None:
+                    priced_key=f'{provider_id}:{provider_model}'
+                    if priced_key not in preflight_unknown_priced_models:
+                        preflight_unknown_priced_models.append(priced_key)
+                else:
+                    preflight_cost+=(in_tokens*rate[0]+out_tokens*rate[1])/1_000_000.0
             else:
                 preflight_unknown_usage+=1
-        if rate is None:
-            if model not in preflight_unknown_priced_models:
-                preflight_unknown_priced_models.append(model)
-        else:
-            preflight_cost+=(model_in*rate[0]+model_out*rate[1])/1_000_000.0
         last=attempts[-1] if attempts and isinstance(attempts[-1],dict) else {}
         diag=last.get('response_diagnostics') or {}
         event_usage=event.get('usage') or {}
         if not isinstance(event_usage,dict):
             event_usage={}
         preflight_diagnostics.append({
-            'seat':event.get('seat'),'model':model,'outcome':event.get('outcome'),
+            'seat':event.get('seat'),'model':model,'effective_model':event.get('effective_model'),
+            'provider':event.get('provider'),'outcome':event.get('outcome'),
             'http_status':event.get('http_status'),
             'error_code':last.get('error_code'),'error_type':last.get('error_type'),
             'provider_error_classification':last.get('provider_error_classification'),
@@ -313,10 +326,10 @@ def analyze(path:Path):
             'remaining_requests':diag.get('x-ratelimit-remaining-requests') or diag.get('ratelimit-remaining'),
             'remaining_tokens':diag.get('x-ratelimit-remaining-tokens'),
             'usage_complete':event.get('usage_complete'),
-            'input_tokens':event_usage.get('input_tokens',0),
-            'output_tokens':event_usage.get('output_tokens',0),
+            'input_tokens':event_usage.get('input_tokens',event_in),
+            'output_tokens':event_usage.get('output_tokens',event_out),
         })
-    cost+=preflight_cost
+    cost=provider_cost+preflight_cost
     total_unknown_usage+=preflight_unknown_usage
     for model in preflight_unknown_priced_models:
         if model not in unknown_priced_models:
@@ -349,7 +362,7 @@ def analyze(path:Path):
       'games_full_five_model_script_baseline':sum(x['strict_full_model_game'] and x['seat_1_mode']=='script' for x in per_game),
       'games_mixed_or_failed':sum(not x['strict_full_model_game'] for x in per_game),
       'games_all_mock_success':sum(x['all_mock_success'] for x in per_game),
-      'model_stats':model_stats,'provider_stats':provider_stats,'nominal_total_estimated_usd':round(cost+preflight_cost,5),
+      'model_stats':model_stats,'provider_stats':provider_stats,'nominal_total_estimated_usd':round(cost,5),
       'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models) or any(v['unknown_priced_requests']>0 for v in provider_stats.values()),
       'models_without_reference_rate':unknown_priced_models,
       'physical_requests_with_unknown_usage':total_unknown_usage,
