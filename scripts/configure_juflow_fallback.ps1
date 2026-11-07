@@ -52,13 +52,15 @@ if ($stopUsd -gt 0) {
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
 try {
     $plainKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+    $inputRateText = if ($parsedInput -gt 0) { $parsedInput.ToString("0.########", [Globalization.CultureInfo]::InvariantCulture) } else { "" }
+    $outputRateText = if ($parsedOutput -gt 0) { $parsedOutput.ToString("0.########", [Globalization.CultureInfo]::InvariantCulture) } else { "" }
     $updates = [ordered]@{
         "AVALON_DEEPSEEK_FALLBACK_ENABLED" = "1"
         "JUFLOW_API_KEY" = $plainKey
         "JUFLOW_BASE_URL" = "https://juflowai.com/v1"
         "JUFLOW_DEEPSEEK_MODEL" = "DeepSeek-V4.1-flash"
-        "JUFLOW_INPUT_USD_PER_MILLION" = if ($parsedInput -gt 0) { $parsedInput.ToString("0.########", [Globalization.CultureInfo]::InvariantCulture) } else { "" }
-        "JUFLOW_OUTPUT_USD_PER_MILLION" = if ($parsedOutput -gt 0) { $parsedOutput.ToString("0.########", [Globalization.CultureInfo]::InvariantCulture) } else { "" }
+        "JUFLOW_INPUT_USD_PER_MILLION" = $inputRateText
+        "JUFLOW_OUTPUT_USD_PER_MILLION" = $outputRateText
     }
 
     $keys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
