@@ -117,21 +117,22 @@ bash scripts/run.sh
 
 可选：使用 GLM 为五名独立 AI 生成圆桌发言及**结构化行动建议**（提名、投票、邪恶阵营任务卡、刺杀）。所有模型输出都经过 Java 的合法性校验；异常时回退本地规则策略。
 
-**WSL / Git Bash**
+**推荐：统一使用仓库根目录 `.env`，不必每次 export**
+
+从仓库根目录执行一次：
 
 ```bash
-export GLM_API_KEY='你的密钥'
-export GLM_MODEL='glm-4-flash'   # 可按账户的可用模型修改
-bash scripts/run.sh
+cd /d/Avalon/avalon-multi-agent
+bash scripts/setup_env.sh
 ```
 
-**PowerShell**
+编辑仓库根目录的 `.env`：使用 OpenCode Go 时填写 `OPENCODE_GO_API_KEY=你的新密钥` 并保留 `AVALON_PROVIDER=opencode_go`；使用 GLM 时填写 `GLM_API_KEY=你的密钥` 并将 `AVALON_PROVIDER=glm`。然后启动网页游戏：
 
-```powershell
-$env:GLM_API_KEY = '你的密钥'
-$env:GLM_MODEL = 'glm-4-flash'
-.\scripts\run.ps1
+```bash
+bash game/scripts/run.sh
 ```
+
+Git Bash 和 PowerShell 启动器都会自动读取同一份仓库根目录 `.env`。真实 `.env` 已被 Git 忽略，只有 `.env.example` 会提交。
 
 可选：`GLM_ENDPOINT` 自定义兼容的聊天补全端点。默认是 `https://open.bigmodel.cn/api/paas/v4/chat/completions`。**公开发言按座次串行**，每次更新公开历史再调用下一名 AI；投票、匿名任务卡仍可并行，因为它们不能听到别人的秘密选择。模型调用默认约 8–9 秒超时。`AVALON_CONTEXT_CHARS` 控制公开历史输入的保守字符预算（默认 48000），不是精确 Token 计数：预算内优先传完整历史，超过才采用确定性公开事实摘录和最近完整事件；真实模型上线前还应监控 API usage 和输出预留。模型可以输出 `{"team":[1,2]}`、`{"approve":true}`、`{"fail":false}`、`{"target":4}` 等结构化建议；Java 会严格校验人数、角色权限、目标与类型，非法/超时/错误 JSON 都回退规则 Bot。每个 AI 的请求只包含本 AI 的合法私密观测与公共记录，**不把整张身份表发给模型**。
 
