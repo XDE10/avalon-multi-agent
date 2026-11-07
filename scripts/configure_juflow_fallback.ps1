@@ -17,37 +17,12 @@ if ($null -eq $secureKey -or $secureKey.Length -eq 0) {
     throw "No API key entered. Existing .env was not modified."
 }
 
-$inputRate = Read-Host "Juflow DeepSeek input price (USD per 1,000,000 tokens; read from Juflow model plaza)"
-$outputRate = Read-Host "Juflow DeepSeek output price (USD per 1,000,000 tokens; read from Juflow model plaza)"
+# Conservative ceiling: high-peak rates after the promotion ends.
+# CNY prices: input CNY 1.4 / 1M, output CNY 5.6 / 1M.
+# Convert with a rounded 0.15 USD per CNY to avoid underestimating cost.
+$parsedInput = 0.21
+$parsedOutput = 0.84
 $existing = [System.IO.File]::ReadAllLines($envPath)
-$stopLine = $existing | Where-Object { $_ -match '^\s*AVALON_AUDIT_COST_STOP_USD\s*=' } | Select-Object -First 1
-$stopUsd = 0.0
-if ($stopLine -match '=\s*([0-9]+(?:\.[0-9]+)?)') {
-    [void][double]::TryParse($Matches[1], [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$stopUsd)
-}
-if ($stopUsd -gt 0) {
-    $parsedInput = 0.0
-    $parsedOutput = 0.0
-    $validInput = [double]::TryParse($inputRate, [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedInput)
-    $validOutput = [double]::TryParse($outputRate, [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedOutput)
-    if (-not $validInput -or -not $validOutput -or $parsedInput -le 0 -or $parsedOutput -le 0) {
-        throw "The USD cost stop is enabled ($stopUsd). Enter positive Juflow USD-per-million-token rates; .env was not modified."
-    }
-} else {
-    $parsedInput = 0.0
-    $parsedOutput = 0.0
-    if ($inputRate -and -not [double]::TryParse($inputRate, [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedInput)) {
-        throw "Invalid Juflow input rate; .env was not modified."
-    }
-    if ($outputRate -and -not [double]::TryParse($outputRate, [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedOutput)) {
-        throw "Invalid Juflow output rate; .env was not modified."
-    }
-}
 
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
 try {
@@ -90,6 +65,7 @@ try {
     Copy-Item -LiteralPath $envPath -Destination $backup -Force
     [System.IO.File]::WriteAllLines($envPath, $newLines, [System.Text.UTF8Encoding]::new($false))
     Write-Host "Updated local .env. Juflow fallback is enabled for DeepSeek seats #2 and #6."
+    Write-Host "Conservative Juflow rates set: input USD 0.21 / 1M, output USD 0.84 / 1M (high-peak post-promotion ceiling)."
     Write-Host "Backup: $backup"
     Write-Host "Secrets were not displayed. .env remains Git-ignored."
 }
