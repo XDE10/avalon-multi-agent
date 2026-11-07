@@ -71,6 +71,12 @@ public final class ToolCallingTests {
             }
             check(!GameToolCalling.extract(duplicate,f,GameToolCalling.VOTE).success(),"multiple calls denied");
         }
+        Map<String,Object> corrupt=response(GameToolCalling.VOTE,"{\\"approve\\":true}",ModelGateway.ApiFamily.CHAT_COMPLETIONS);
+        @SuppressWarnings("unchecked") Map<String,Object> corruptMsg=(Map<String,Object>)((Map<?,?>)((List<?>)corrupt.get("choices")).get(0)).get("message");
+        @SuppressWarnings("unchecked") List<Object> corruptCalls=(List<Object>)corruptMsg.get("tool_calls");
+        corruptCalls.add("unexpected_non_object");
+        check(!GameToolCalling.extract(corrupt,ModelGateway.ApiFamily.CHAT_COMPLETIONS,
+            GameToolCalling.VOTE).success(),"malformed extra call denied");
         check(!GameToolCalling.extract(response(GameToolCalling.VOTE,"{\"approve\":true",ModelGateway.ApiFamily.CHAT_COMPLETIONS),
              ModelGateway.ApiFamily.CHAT_COMPLETIONS,GameToolCalling.VOTE).success(),"malformed JSON denied");
         try {GameToolCalling.nameForAction("read_file");throw new AssertionError("unknown tool allowed");}
