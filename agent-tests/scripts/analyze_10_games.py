@@ -267,7 +267,7 @@ def analyze(path:Path):
           'native_tool_http_requests':r['native_tool_requests'],
           'native_tool_protocol_errors':r['native_tool_protocol_errors'],
           'native_to_legacy_protocol_fallbacks':r['native_to_legacy_decisions'],
-          'cost_estimate_complete':r['usage_missing_attempts']==0 and model in RATES,
+          'cost_estimate_complete':r['usage_missing_attempts']==0 and model in RATES and 'juflow' not in r['providers'],
           'latency_median_ms':round(statistics.median(r['latencies']),1) if r['latencies'] else 0,
           'nominal_estimated_usd':round(estimate,5),
           'opencode_allowance_raw_samples':r['reported_allowance'][-3:],
