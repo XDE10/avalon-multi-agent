@@ -170,6 +170,59 @@ def analyze(path:Path):
           'nominal_estimated_usd':round(estimate,5),
           'opencode_allowance_raw_samples':r['reported_allowance'][-3:],
         }
+    # Preflight calls are real billable HTTP requests too. Include reported usage
+    # in the total; unknown error-response usage remains explicitly a lower bound.
+    preflight_input_tokens=0
+    preflight_output_tokens=0
+    preflight_unknown_usage=0
+    preflight_cost=0.0
+    preflight_unknown_priced_models=[]
+    preflight_diagnostics=[]
+    for event in preflight:
+        model=event.get('model','unknown')
+        rate=RATES.get(model)
+        attempts=event.get('attempts') or []
+        model_in=0
+        model_out=0
+        for attempt in attempts:
+            if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:
+                continue
+            if attempt.get('usage_reported') is True:
+                in_tokens=int(attempt.get('input_tokens',0) or 0)
+                out_tokens=int(attempt.get('output_tokens',0) or 0)
+                preflight_input_tokens+=in_tokens
+                preflight_output_tokens+=out_tokens
+                model_in+=in_tokens
+                model_out+=out_tokens
+            else:
+                preflight_unknown_usage+=1
+        if rate is None:
+            if model not in preflight_unknown_priced_models:
+                preflight_unknown_priced_models.append(model)
+        else:
+            preflight_cost+=(model_in*rate[0]+model_out*rate[1])/1_000_000.0
+        last=attempts[-1] if attempts and isinstance(attempts[-1],dict) else {}
+        diag=last.get('response_diagnostics') or {}
+        event_usage=event.get('usage') or {}
+        if not isinstance(event_usage,dict):
+            event_usage={}
+        preflight_diagnostics.append({
+            'seat':event.get('seat'),'model':model,'outcome':event.get('outcome'),
+            'http_status':event.get('http_status'),
+            'error_code':last.get('error_code'),'error_type':last.get('error_type'),
+            'provider_error_classification':last.get('provider_error_classification'),
+            'retry_after':diag.get('retry-after'),
+            'remaining_requests':diag.get('x-ratelimit-remaining-requests') or diag.get('ratelimit-remaining'),
+            'remaining_tokens':diag.get('x-ratelimit-remaining-tokens'),
+            'usage_complete':event.get('usage_complete'),
+            'input_tokens':event_usage.get('input_tokens',0),
+            'output_tokens':event_usage.get('output_tokens',0),
+        })
+    cost+=preflight_cost
+    total_unknown_usage+=preflight_unknown_usage
+    for model in preflight_unknown_priced_models:
+        if model not in unknown_priced_models:
+            unknown_priced_models.append(model)
     required_preflight=6 if any(g['seat_1_mode']=='model' for g in per_game) or any(e.get('seat')==1 for e in preflight) else 5
     preflight_by_seat={}
     for event in preflight:
@@ -184,6 +237,11 @@ def analyze(path:Path):
       'disclaimer':'Six independent agents may use five model IDs because seats 2/6 share DeepSeek. Seat #1 is simulated, not a human. All-live requires zero model errors and zero agent fallbacks.',
       'preflight_calls':len(preflight),'preflight_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is True for e in successful_last),
       'preflight_mock_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is False for e in successful_last),
+      'preflight_input_tokens':preflight_input_tokens,
+      'preflight_output_tokens':preflight_output_tokens,
+      'preflight_usage_unknown_attempts':preflight_unknown_usage,
+      'preflight_nominal_estimated_usd':round(preflight_cost,5),
+      'preflight_diagnostics':preflight_diagnostics,
       'games_started':len(per_game),'games_completed':sum(x['completed'] for x in per_game),
       'games_full_six_model':sum(x['strict_full_model_game'] and x['seat_1_mode']=='model' for x in per_game),
       'games_full_five_model_script_baseline':sum(x['strict_full_model_game'] and x['seat_1_mode']=='script' for x in per_game),
@@ -199,12 +257,19 @@ def analyze(path:Path):
            '> 默认 #1 也由独立模型扮演；这是六个模型模拟玩家自动对局，不是真人亲自参与。仅在六个独立席位均成功响应（#2/#6 可共享 DeepSeek）、全程无任何回退、且访问官方 HTTPS 端点时，才计为六模型全在线。','',
            f'- 官方 HTTPS API 预检：{len(preflight)} 次，{"通过" if result["preflight_pass"] else "未通过"}',
            f'- 本地模拟 API 预检：{"通过" if result["preflight_mock_pass"] else "不适用或未通过"}',
+            f'- 预检已知 Token 估算：${preflight_cost:.5f}；用量未知 HTTP：{preflight_unknown_usage} 次',
+            f'- 预检 Token：输入 {preflight_input_tokens} / 输出 {preflight_output_tokens}',
            f'- 已完赛：{result["games_completed"]} / {result["games_started"]}',
            f'- 六模型严格全在线（仅官方 HTTPS 端点）：{result["games_full_six_model"]} 局',
            f'- 五模型+脚本对照组严格在线：{result["games_full_five_model_script_baseline"]} 局',
            f'- 非官方模拟端点全部响应成功：{result["games_all_mock_success"]} 局（不是真实在线局）',
            f'- 未认证为真实在线：{result["games_mixed_or_failed"]} 局（包括本地 mock、模型失败或规则回退）',
-           f'- 标准费率估算：${cost:.5f}（含不计入预检的游戏调用；缓存、Go allowance 另计）','',
+            f'- 标准费率估算：${cost:.5f}（含预检及正式对局已知 Token；缓存、Go allowance 另计）','',
+            '## 预检逐席位诊断','',
+            '| 座位 | 模型 | 结果 | HTTP | 错误码 | 错误类型 | 分类提示 | Retry-After | 剩余请求 | 剩余 Token | 用量完整 |',
+            '|---:|---|---|---:|---|---|---|---|---|---|---|',
+            *[f'| {x["seat"]} | {x["model"]} | {x["outcome"]} | {x["http_status"]} | {x["error_code"] or "—"} | {x["error_type"] or "—"} | {x["provider_error_classification"] or "—"} | {x["retry_after"] or "—"} | {x["remaining_requests"] or "—"} | {x["remaining_tokens"] or "—"} | {"是" if x["usage_complete"] else "否"} |' for x in preflight_diagnostics],
+            '',
            '## 逐局数据','',
            '| 局 | #1 控制 | 完赛 | 全在线 | 模型成功/总调用 | 重试自愈 | 回退 | 台词条数 | 唯一率 | 句子完整率 | 胜方 |','|---|---|---|---|---|---:|---:|---:|---:|---:|---|']
     for g in per_game:

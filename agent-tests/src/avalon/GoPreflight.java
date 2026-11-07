@@ -61,8 +61,15 @@ public final class GoPreflight {
                 }
                 String reply=gateway.complete("You are testing API connectivity. Reply briefly.","请只回复 OK。",0.0,512);
                 if(reply!=null && !reply.isBlank()) {
+                    // A configured stop budget requires provider-reported usage before
+                    // a successful probe can be admitted to the billable live-game phase.
+                    if(ModelGateway.costGuardEnabled() && !gateway.lastUsageComplete) {
+                        System.err.printf("FAIL seat %d model %s outcome=usage_unknown_after_success (see private audit JSONL)%n",seat,candidate);
+                        ok=false;
+                        break;
+                    }
                     used.add(candidate);chosen.put(seat,candidate);seatOk=true;
-                    System.out.printf("OK seat %d model %s (response received)%n",seat,candidate);
+                    System.out.printf("OK seat %d model %s (response and usage received)%n",seat,candidate);
                     break;
                 }
                 System.err.printf("FAIL seat %d model %s outcome=%s (see private audit JSONL)%n",seat,candidate,gateway.lastOutcome);
@@ -71,7 +78,10 @@ public final class GoPreflight {
             }
             if(!seatOk) ok=false;
         }
-        if(!ok) System.exit(3);
+        if(!ok) {
+            System.err.println("PREFLIGHT_FAILED: remaining seats were checked where safe; no live games were started.");
+            System.exit(3);
+        }
         String dest=System.getenv("AVALON_EFFECTIVE_MODELS_FILE");
         if(dest!=null && !dest.isBlank()) {
             try {

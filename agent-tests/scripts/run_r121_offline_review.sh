@@ -39,6 +39,7 @@ step '[6/9] Six model mock: 10 games' "$PY" scripts/test_10_game_runner.py
 step '[7/9a] Fault injection and protocol rejection' "$PY" scripts/test_r12_resilience.py
 step '[7/9b] API 403 rejection' "$PY" scripts/test_go_preflight_denied.py
 step '[7/9c] Auto model replacement' "$PY" scripts/test_preflight_auto_replacement.py
+step '[7/9d] 429 diagnostics and usage-safe preflight' "$PY" scripts/test_preflight_429_diagnostics.py
 step '[8/9] Python 3.8 grammar check' "$PY" -c 'import ast,glob;[ast.parse(open(n,encoding="utf-8").read(),filename=n,feature_version=(3,8)) for n in glob.glob("scripts/*.py")];print("PASS Python 3.8 syntax grammar")'
 progress '[9/9] OFFLINE REVIEW PASSED: no real provider API called'
 progress "Review saved under: $LOGDIR"

@@ -51,9 +51,18 @@ final class ModelGateway {
             default -> null;
         };
     }
-    private static boolean costStopReached(){
+    static boolean shouldBlockForCost(boolean preflight,boolean usageIncomplete,double observedUsd,double thresholdUsd){
+        // A preflight is a bounded set of tiny connectivity probes. Continue probing
+        // other configured seats after one provider returns unknown usage, but never
+        // start live games while usage remains unknown. Known spend still stops probes.
+        return thresholdUsd>0 && (observedUsd>=thresholdUsd || (usageIncomplete && !preflight));
+    }
+    static boolean costGuardEnabled(){return envUsd("AVALON_AUDIT_COST_STOP_USD")>0;}
+    private boolean costStopReached(){
         double threshold=envUsd("AVALON_AUDIT_COST_STOP_USD");
-        synchronized(COST_LOCK){return threshold>0 && (costUsageIncomplete || observedCostUsd>=threshold);}
+        synchronized(COST_LOCK){
+            return shouldBlockForCost(preflightMode,costUsageIncomplete,observedCostUsd,threshold);
+        }
     }
     private static void accountAttempt(String model,Attempt attempt){
         double[] price=rates(model);
@@ -83,6 +92,7 @@ final class ModelGateway {
     final ApiFamily family;
     private volatile ApiFamily preferredFamily;
     volatile String lastOutcome="not_called";
+    volatile boolean lastUsageComplete=false;
     private final String session="ses_"+UUID.randomUUID().toString().replace("-","");
     private final AtomicInteger calls=new AtomicInteger();
     private final int maxCalls;
@@ -158,6 +168,8 @@ final class ModelGateway {
         String text;
         String errorCode="";
         String errorType="";
+        String errorClassification="";
+        Map<String,String> responseDiagnostics=new LinkedHashMap<>();
         String exceptionType="";
         String finishReason="";
         long rawContentChars=0;
@@ -180,6 +192,8 @@ final class ModelGateway {
             if(usageKnown){m.put("input_tokens",inTokens);m.put("output_tokens",outTokens);}
             if(!errorCode.isBlank())m.put("error_code",errorCode);
             if(!errorType.isBlank())m.put("error_type",errorType);
+            if(!errorClassification.isBlank())m.put("provider_error_classification",errorClassification);
+            if(!responseDiagnostics.isEmpty())m.put("response_diagnostics",new LinkedHashMap<>(responseDiagnostics));
             if(!exceptionType.isBlank())m.put("exception_class",exceptionType);
             return m;
         }
@@ -199,6 +213,36 @@ final class ModelGateway {
     private static String shortSafe(Object value){
         if(!(value instanceof String text))return "";
         return text.matches("[A-Za-z0-9._:/-]{1,80}")?text:"";
+    }
+    static String classifyProviderError(Object rawMessage){
+        if(!(rawMessage instanceof String message) || message.isBlank())return "";
+        String m=message.toLowerCase(Locale.ROOT);
+        if(m.contains("requests per minute") || m.contains("request per minute")
+            || m.contains("requests/minute") || m.matches(".*\\brpm\\b.*"))
+            return "rate_limit_rpm";
+        if(m.contains("tokens per minute") || m.contains("token per minute")
+            || m.contains("tokens/minute") || m.matches(".*\\btpm\\b.*"))
+            return "rate_limit_tpm";
+        if(m.contains("quota") || m.contains("billing") || m.contains("insufficient")
+            || m.contains("account balance") || m.contains("credit balance") || m.contains("allowance"))
+            return "quota_or_billing";
+        if(m.contains("overloaded") || m.contains("capacity") || m.contains("temporarily unavailable")
+            || m.contains("model is busy") || m.contains("server is busy"))
+            return "provider_capacity";
+        if(m.contains("rate limit") || m.contains("too many requests") || m.contains("429"))
+            return "rate_limit_unspecified";
+        return "provider_error";
+    }
+    private static void captureResponseDiagnostics(HttpResponse<?> response,Attempt attempt){
+        for(String name:List.of("retry-after","ratelimit-limit","ratelimit-remaining","ratelimit-reset",
+            "x-ratelimit-limit-requests","x-ratelimit-remaining-requests","x-ratelimit-reset-requests",
+            "x-ratelimit-limit-tokens","x-ratelimit-remaining-tokens","x-ratelimit-reset-tokens",
+            "x-request-id","request-id","cf-ray")){
+            response.headers().firstValue(name).ifPresent(value->{
+                String safe=value.replaceAll("[\\p{Cntrl}]"," ").trim();
+                if(!safe.isEmpty())attempt.responseDiagnostics.put(name,safe.substring(0,Math.min(120,safe.length())));
+            });
+        }
     }
     private static String cleanModelText(String raw,String fallbackReasoning,boolean expectActionJson){
         String text=raw==null?"":raw.strip();
@@ -278,6 +322,7 @@ final class ModelGateway {
             a.sent=true;
             HttpResponse<String> response=HTTP.send(builder.build(),HttpResponse.BodyHandlers.ofString());
             a.status=response.statusCode();
+            captureResponseDiagnostics(response,a);
             Object parsed;
             try{parsed=Json.parse(response.body());}
             catch(Exception e){a.outcome=a.status==200?"invalid_json_response":"http_"+a.status;return a;}
@@ -286,6 +331,7 @@ final class ModelGateway {
             }
             if(data.get("error") instanceof Map<?,?> err){
                 a.errorCode=shortSafe(err.get("code"));a.errorType=shortSafe(err.get("type"));
+                a.errorClassification=classifyProviderError(err.get("message"));
                 if(data.get("usage")==null)readUsage(a,err.get("usage"));
             }
             readUsage(a,data.get("usage"));
@@ -421,6 +467,7 @@ final class ModelGateway {
             :System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(decisionBudgetMillis());
         String effectiveRoute=preferredFamily.name();
         boolean actualOfficial=go?official(goEndpoint(preferredFamily)):official(endpoint);
+        lastUsageComplete=false;
         if(!enabled())outcome="not_configured";
         else if(call>maxCalls)outcome="quota_calls_exhausted";
         else{
@@ -503,6 +550,7 @@ final class ModelGateway {
             usage.put("input_tokens",inTotal);usage.put("output_tokens",outTotal);
             usage.put("native_to_legacy_protocol_fallback",protocolFallback);
             usage.put("usage_reported_attempts",knownUsage);usage.put("usage_missing_attempts",unknownUsage);
+            lastUsageComplete=unknownUsage==0 && !attempts.isEmpty();
             effectiveRoute=latest.route.name();actualOfficial=official(latest.url);
         }
         LinkedHashMap<String,Object> entry=new LinkedHashMap<>();
