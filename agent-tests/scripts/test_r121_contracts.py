@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
             status=200;content=''
         elif scenario=='deadline':
             status=502;content=''
-        elif scenario=='429' and idx==1:
+        elif scenario in ('429','429_unknown') and idx==1:
             status=429;content=''
         elif scenario in ('cost_stop','http_cap'):
             status=502;content=''
@@ -44,7 +44,9 @@ class Handler(BaseHTTPRequestHandler):
         if status==200:
             obj={'choices':[{'message':{'content':content}}],'usage':usage}
         else:
-            obj={'error':{'code':'mock_failure','type':'test_only'},'usage':usage}
+            obj={'error':{'code':'mock_failure','type':'test_only'}}
+            if not (scenario=='429_unknown' and idx==1):
+                obj['usage']=usage
         payload=json.dumps(obj).encode()
         try:
             self.send_response(status)
@@ -74,7 +76,7 @@ try:
             '429':(2,30,60,'success'),
             'invalid_vote':(3,60,120,'invalid_schema_or_content'),
         }
-        for case in ('usage','http_cap','slow_recover','timeout_timeout_recover','empty','429','deadline','invalid_vote','cost_stop'):
+        for case in ('usage','http_cap','slow_recover','timeout_timeout_recover','empty','429','429_unknown','deadline','invalid_vote','cost_stop'):
             current.update(scenario=case,requests=0)
             audit=tmp/(case+'.jsonl')
             env=os.environ.copy()
@@ -84,7 +86,7 @@ try:
                        AVALON_AI_DECISION_TIMEOUT_SECONDS='10',AVALON_AI_TIMEOUT_SECONDS='5')
             env.pop('AVALON_REAL_AUDIT_MAX_TOTAL_CALLS',None)
             env.pop('AVALON_AUDIT_COST_STOP_USD',None)
-            if case=='cost_stop':env['AVALON_AUDIT_COST_STOP_USD']='0.0000001'
+            if case in ('cost_stop','429_unknown'):env['AVALON_AUDIT_COST_STOP_USD']='0.0000001'
             if case=='http_cap':env['AVALON_REAL_AUDIT_MAX_TOTAL_CALLS']='1'
             budget=2300 if case=='deadline' else (20000 if case=='timeout_timeout_recover' else 10000)
             if case=='timeout_timeout_recover':env['AVALON_AI_TIMEOUT_SECONDS']='5'
@@ -113,6 +115,13 @@ try:
                 assert ms<2900,(case,ms)
                 assert call['physical_http_requests']<=2,call
                 assert call['outcome']!='success',call
+            elif case=='429_unknown':
+                assert call['physical_http_requests']==1,call
+                assert call['outcome']=='http_429',call
+                assert call['http_status']==429,call
+                assert call['followup_blocked_by_cost_guard'] is True,call
+                assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
+                assert call['usage']['usage_missing_attempts']==1,call
             elif case=='cost_stop':
                 assert call['physical_http_requests']==1,call
                 assert call['outcome']=='cost_budget_stop_or_usage_unknown',call
