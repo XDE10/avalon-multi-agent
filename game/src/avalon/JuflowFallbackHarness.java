@@ -6,7 +6,9 @@ import java.util.Map;
 public final class JuflowFallbackHarness {
     private static String call(int seat) {
         ModelGateway gateway=new ModelGateway(seat);
-        return gateway.completeToolValid(
+        if(!gateway.fallbackRequested() || !gateway.fallbackEnabled())
+            throw new IllegalStateException("Juflow fallback must be explicitly enabled and configured for seat "+seat);
+        String result=gateway.completeToolValid(
             GameToolCalling.actionDirective(GameToolCalling.PROPOSE),
             "请提交一支预检队伍，席位必须为 #2 和 #3。",
             0.0,160,
@@ -17,6 +19,10 @@ public final class JuflowFallbackHarness {
             },
             "team 必须恰好为 [2,3]。",
             GameToolCalling.PROPOSE);
+        if(result==null) return null;
+        if(!"juflow".equals(gateway.activeProviderId))
+            throw new AssertionError("Expected actual Juflow failover for seat "+seat+", got "+gateway.activeProviderId);
+        return result;
     }
     public static void main(String[] args) {
         String seat2=call(2);
