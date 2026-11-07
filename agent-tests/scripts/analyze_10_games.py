@@ -20,6 +20,27 @@ RATES={
  'mimo-v2.6-pro':(.435,.87),
  'minimax-m3.1-flash':(.30,1.20),
 }
+def sent_attempts(event):
+    """Return sent HTTP attempts, or None for legacy rows without attempt detail."""
+    rows=event.get('attempts')
+    if not isinstance(rows,list):
+        return None
+    return [a for a in rows if isinstance(a,dict) and a.get('request_sent',True) is not False]
+
+def physical_request_count(event):
+    rows=sent_attempts(event)
+    if rows is not None:
+        return len(rows)
+    raw=event.get('physical_http_requests')
+    if isinstance(raw,(int,float)):
+        return max(0,int(raw))
+    # Older events without request-level detail: a logical call may have been
+    # blocked locally before HTTP. Never invent one HTTP request for that case.
+    if event.get('outcome') in ('cost_budget_stop_or_usage_unknown','not_configured',
+                                'quota_calls_exhausted','deadline_exhausted'):
+        return 0
+    return 1 if event.get('http_status',0) not in (0,None) else 0
+
 def analyze(path:Path):
     events=[]
     for line in path.read_text(encoding='utf-8').splitlines():
@@ -33,8 +54,10 @@ def analyze(path:Path):
         'attempts':0,'successes':0,'recovered_via_retry':0,'physical_requests':0,
         'failures':collections.Counter(),'in_tokens':0,'out_tokens':0,'latencies':[],'reported_allowance':[],
         'usage_missing_attempts':0,'usage_reported_attempts':0,'physical_failures':collections.Counter(),
-        'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0
+        'native_tool_requests':0,'native_tool_protocol_errors':0,'native_to_legacy_decisions':0,
+        'cost_guard_blocked_calls':0,'cost_guard_blocked_without_http':0,'cost_guard_blocked_after_http':0
     })
+    physical_count_mismatches=[]
     for g in sorted(i for i in by_game if i>0):
         ev=by_game[g]
         calls=[e for e in ev if e.get('kind')=='model_call']
@@ -51,7 +74,16 @@ def analyze(path:Path):
         actions=[e for e in ev if e.get('kind')=='game_action']
         ends=[e for e in ev if e.get('kind')=='game_end']
         failures=[e for e in calls if e.get('outcome')!='success']
-        recovered=[e for e in calls if e.get('outcome')=='success' and int(e.get('physical_http_requests',1) or 1)>1]
+        call_http_counts={id(e):physical_request_count(e) for e in calls}
+        for event in calls:
+            rows=sent_attempts(event)
+            recorded=event.get('physical_http_requests')
+            if rows is not None and isinstance(recorded,(int,float)) and int(recorded)!=len(rows):
+                physical_count_mismatches.append({
+                    'game':g,'seat':event.get('seat'),'model':event.get('model'),
+                    'recorded':int(recorded),'derived_from_sent_attempts':len(rows)
+                })
+        recovered=[e for e in calls if e.get('outcome')=='success' and call_http_counts[id(e)]>1]
         participants={e['model'] for e in calls if e.get('outcome')=='success'}
         mode=next((e.get('seat_1_mode') for e in ev if e.get('kind')=='game_start'),'script')
         by_seat={e.get('seat'):e.get('model') for e in calls if e.get('seat') in (1,2,3,4,5,6)}
@@ -73,19 +105,25 @@ def analyze(path:Path):
         known_debugs=[t for t in texts if re.search(r'\{\s*\d+\s*=|\[[1-6],\s*[1-6]\]|\btrue\b|\bfalse\b',t)]
         interactive_hits=sum(1 for t in texts if re.search(r'#[1-6]|张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇|队长|上一轮|上轮|提名|票型',t))
         complete_punct=sum(1 for t in texts if t.strip() and t.strip()[-1] in '。！？!?…~”’」』）)')
+        guard_blocked=[e for e in calls if e.get('outcome')=='cost_budget_stop_or_usage_unknown']
+        guard_blocked_without_http=[e for e in guard_blocked if call_http_counts[id(e)]==0]
+        guard_blocked_after_http=[e for e in guard_blocked if call_http_counts[id(e)]>0]
         per_game.append({
            'game':g,'completed':complete,'seat_1_mode':mode,'model_count_required':len(required),
            'strict_full_model_game':strict_live,'all_mock_success':all_mock_success,
            'winner':ends[0].get('winner') if ends else None,
            'human_role':ends[0].get('human_role') if ends else None,
            'actions':len(actions),'model_calls':len(calls),'model_success':len(calls)-len(failures),
-           'physical_http_requests':sum(int(c.get('physical_http_requests',1) or 0) for c in calls),
+           'physical_http_requests':sum(call_http_counts.values()),
            'model_recovered_by_retry':len(recovered),
-            'native_tool_decisions':sum(bool(e.get('requested_tool')) for e in calls),
-            'native_tool_http_requests':sum(sum(bool(a.get('native_tool_request'))
-                for a in (e.get('attempts') or []) if isinstance(a,dict)) for e in calls),
-            'native_protocol_fallbacks':sum(bool((e.get('usage') or {}).get('native_to_legacy_protocol_fallback'))
-                for e in calls),
+           'cost_guard_blocked_calls':len(guard_blocked),
+           'cost_guard_blocked_without_http':len(guard_blocked_without_http),
+           'cost_guard_blocked_after_http':len(guard_blocked_after_http),
+           'native_tool_decisions':sum(bool(e.get('requested_tool')) for e in calls),
+           'native_tool_http_requests':sum(sum(bool(a.get('native_tool_request'))
+               for a in (sent_attempts(e) or []) if isinstance(a,dict)) for e in calls),
+           'native_protocol_fallbacks':sum(bool((e.get('usage') or {}).get('native_to_legacy_protocol_fallback'))
+               for e in calls),
            'model_fail':len(failures),'agent_fallback':len(fallbacks),
            'validation_failure_events':len(validation_failures),
            'raw_fallback_events':len(raw_fallbacks),
@@ -102,17 +140,24 @@ def analyze(path:Path):
             a['attempts']+=1
             if (e.get('usage') or {}).get('native_to_legacy_protocol_fallback'):
                 a['native_to_legacy_decisions']+=1
-            phys=int(e.get('physical_http_requests',1) or 1)
+            sent_rows=sent_attempts(e)
+            if sent_rows is not None:
+                phys=len(sent_rows)
+            else:
+                phys=physical_request_count(e)
             a['physical_requests']+=phys
             if e.get('outcome')=='success':
                 a['successes']+=1
                 if phys>1:a['recovered_via_retry']+=1
             else:a['failures'][str(e.get('outcome'))]+=1
-            attempt_rows=e.get('attempts')
-            if isinstance(attempt_rows,list) and attempt_rows and any('usage_reported' in x for x in attempt_rows if isinstance(x,dict)):
-                # R12.1: sum every physical HTTP response, including errors and retries.
-                for attempt in attempt_rows:
-                    if not isinstance(attempt,dict) or attempt.get('request_sent',True) is False:continue
+            if e.get('outcome')=='cost_budget_stop_or_usage_unknown':
+                a['cost_guard_blocked_calls']+=1
+                if phys==0:a['cost_guard_blocked_without_http']+=1
+                else:a['cost_guard_blocked_after_http']+=1
+            if sent_rows is not None:
+                # A present attempts array is authoritative, including [] for a
+                # locally blocked logical call. Zero-token summary fields are not usage.
+                for attempt in sent_rows:
                     if attempt.get('native_tool_request'):
                         a['native_tool_requests']+=1
                         if str(attempt.get('outcome','')).startswith('tool_'):
@@ -128,21 +173,25 @@ def analyze(path:Path):
                             a['reported_allowance'].append(raw.get('opencode_allowance'))
                     else:
                         a['usage_missing_attempts']+=1
+                    if isinstance(attempt.get('latency_ms'),(int,float)):
+                        a['latencies'].append(float(attempt['latency_ms']))
             else:
-                # R12 and earlier: only final HTTP response usage was retained.
-                # Mark earlier attempts as UNKNOWN, never misrepresent their cost as $0.
+                # Legacy rows have no per-attempt detail. Only infer usage when at
+                # least one HTTP request is known to have been sent.
                 usage=e.get('usage',{})
-                unknown=max(0,phys-1)
-                if isinstance(usage,dict) and any(k in usage for k in ('prompt_tokens','input_tokens')):
+                has_usage=phys>0 and isinstance(usage,dict) and any(
+                    k in usage for k in ('prompt_tokens','input_tokens'))
+                if has_usage:
                     a['usage_reported_attempts']+=1
                     a['in_tokens']+=int(usage.get('prompt_tokens',usage.get('input_tokens',0)) or 0)
                     a['out_tokens']+=int(usage.get('completion_tokens',usage.get('output_tokens',0)) or 0)
                     if usage.get('opencode_allowance') is not None:
                         a['reported_allowance'].append(usage.get('opencode_allowance'))
+                    a['usage_missing_attempts']+=max(0,phys-1)
                 else:
-                    unknown+=1
-                a['usage_missing_attempts']+=unknown
-            a['latencies'].append(float(e.get('latency_ms',0)))
+                    a['usage_missing_attempts']+=phys
+                if phys>0:
+                    a['latencies'].append(float(e.get('latency_ms',0)))
     model_stats={}
     cost=0
     total_unknown_usage=0
@@ -157,6 +206,9 @@ def analyze(path:Path):
           'calls':r['attempts'],'success':r['successes'],
           'recovered_via_retry':r['recovered_via_retry'],
           'physical_http_requests':r['physical_requests'],
+          'cost_guard_blocked_calls':r['cost_guard_blocked_calls'],
+          'cost_guard_blocked_without_http':r['cost_guard_blocked_without_http'],
+          'cost_guard_blocked_after_http':r['cost_guard_blocked_after_http'],
           'failures':dict(r['failures']),
           'input_tokens':r['in_tokens'],'output_tokens':r['out_tokens'],
           'usage_reported_attempts':r['usage_reported_attempts'],
@@ -233,10 +285,14 @@ def analyze(path:Path):
     preflight_distinct=all(len(seats)==1 or (m=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
                            for m,seats in preflight_models.items())
     preflight_coverage=set(preflight_by_seat)==(set(range(1,7)) if required_preflight==6 else set(range(2,7)))
+    preflight_cost_safe=(preflight_unknown_usage==0 and not preflight_unknown_priced_models
+                         and bool(preflight_by_seat)
+                         and all(e.get('usage_complete') is True for e in successful_last))
     result={
       'disclaimer':'Six independent agents may use five model IDs because seats 2/6 share DeepSeek. Seat #1 is simulated, not a human. All-live requires zero model errors and zero agent fallbacks.',
       'preflight_calls':len(preflight),'preflight_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is True for e in successful_last),
       'preflight_mock_pass':preflight_coverage and preflight_distinct and all(e.get('outcome')=='success' and e.get('endpoint_official') is False for e in successful_last),
+      'preflight_cost_safe':preflight_cost_safe,
       'preflight_input_tokens':preflight_input_tokens,
       'preflight_output_tokens':preflight_output_tokens,
       'preflight_usage_unknown_attempts':preflight_unknown_usage,
@@ -251,6 +307,7 @@ def analyze(path:Path):
       'nominal_cost_is_lower_bound':total_unknown_usage>0 or bool(unknown_priced_models),
       'models_without_reference_rate':unknown_priced_models,
       'physical_requests_with_unknown_usage':total_unknown_usage,
+      'audit_physical_count_mismatches':physical_count_mismatches,
       'games':per_game,
     }
     lines=['# 阿瓦隆：10 局六模型 API 对局独立审查 (R12 引擎)','',
@@ -259,12 +316,15 @@ def analyze(path:Path):
            f'- 本地模拟 API 预检：{"通过" if result["preflight_mock_pass"] else "不适用或未通过"}',
             f'- 预检已知 Token 估算：${preflight_cost:.5f}；用量未知 HTTP：{preflight_unknown_usage} 次',
             f'- 预检 Token：输入 {preflight_input_tokens} / 输出 {preflight_output_tokens}',
+             f'- 预检费用记录完整：{"是" if preflight_cost_safe else "否（启用费用保护时应阻止正式游戏）"}',
            f'- 已完赛：{result["games_completed"]} / {result["games_started"]}',
            f'- 六模型严格全在线（仅官方 HTTPS 端点）：{result["games_full_six_model"]} 局',
            f'- 五模型+脚本对照组严格在线：{result["games_full_five_model_script_baseline"]} 局',
            f'- 非官方模拟端点全部响应成功：{result["games_all_mock_success"]} 局（不是真实在线局）',
            f'- 未认证为真实在线：{result["games_mixed_or_failed"]} 局（包括本地 mock、模型失败或规则回退）',
             f'- 标准费率估算：${cost:.5f}（含预检及正式对局已知 Token；缓存、Go allowance 另计）','',
+            f'- 正式对局 HTTP 请求：{sum(x["physical_http_requests"] for x in per_game)}；费用保护拦截逻辑调用：{sum(x["cost_guard_blocked_calls"] for x in per_game)}（其中无 HTTP：{sum(x["cost_guard_blocked_without_http"] for x in per_game)}）',
+            f'- 审计 HTTP 计数不一致事件：{len(physical_count_mismatches)}',
             '## 预检逐席位诊断','',
             '| 座位 | 模型 | 结果 | HTTP | 错误码 | 错误类型 | 分类提示 | Retry-After | 剩余请求 | 剩余 Token | 用量完整 |',
             '|---:|---|---|---:|---|---|---|---|---|---|---|',
@@ -275,10 +335,10 @@ def analyze(path:Path):
     for g in per_game:
         lines.append(f'| {g["game"]} | {g["seat_1_mode"]} | {"是" if g["completed"] else "否"} | {"是" if g["strict_full_model_game"] else "否"} | {g["model_success"]}/{g["model_calls"]} | {g["model_recovered_by_retry"]} | {g["agent_fallback"]} | {g["ai_lines"]} | {g["distinct_speech_fraction"]:.1%} | {g["complete_sentence_fraction"]:.1%} | {g["winner"] or "—"} |')
     lines+=['','## 按模型调用与费用','',
-      '| 模型 | 成功/逻辑调用 | HTTP 次数 | 重试自愈 | 已知输入 Token | 已知输出 Token | 用量未知 HTTP | 中位时延 (ms) | 已知用量估算 USD | 逻辑错误 |',
-      '|---|---:|---:|---:|---:|---:|---:|---:|---:|---|']
+       '| 模型 | 成功/逻辑调用 | 实际 HTTP | 费用保护拦截 | 无 HTTP 拦截 | 重试自愈 | 已知输入 Token | 已知输出 Token | 用量未知 HTTP | 中位时延 (ms) | 已知用量估算 USD | 逻辑错误 |',
+       '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|']
     for model,row in model_stats.items():
-        lines.append(f'| {model} | {row["success"]}/{row["calls"]} | {row["physical_http_requests"]} | {row["recovered_via_retry"]} | {row["input_tokens"]} | {row["output_tokens"]} | {row["usage_missing_attempts"]} | {row["latency_median_ms"]} | ${row["nominal_estimated_usd"]:.5f} | {row["failures"]} |')
+        lines.append(f'| {model} | {row["success"]}/{row["calls"]} | {row["physical_http_requests"]} | {row["cost_guard_blocked_calls"]} | {row["cost_guard_blocked_without_http"]} | {row["recovered_via_retry"]} | {row["input_tokens"]} | {row["output_tokens"]} | {row["usage_missing_attempts"]} | {row["latency_median_ms"]} | ${row["nominal_estimated_usd"]:.5f} | {row["failures"]} |')
     lines+=['','## 需人工进一步评价的项目','',
       '- 每名室友是否在跨轮次持续维持自身立场与独立人格。',
       '- 是否真正回应上一位发言、辨认对话中实际存在的证据。',

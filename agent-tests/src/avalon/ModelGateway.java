@@ -58,6 +58,7 @@ final class ModelGateway {
         return thresholdUsd>0 && (observedUsd>=thresholdUsd || (usageIncomplete && !preflight));
     }
     static boolean costGuardEnabled(){return envUsd("AVALON_AUDIT_COST_STOP_USD")>0;}
+    static boolean hasUnknownUsage(){synchronized(COST_LOCK){return costUsageIncomplete;}}
     private boolean costStopReached(){
         double threshold=envUsd("AVALON_AUDIT_COST_STOP_USD");
         synchronized(COST_LOCK){
@@ -467,6 +468,8 @@ final class ModelGateway {
             :System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(decisionBudgetMillis());
         String effectiveRoute=preferredFamily.name();
         boolean actualOfficial=go?official(goEndpoint(preferredFamily)):official(endpoint);
+        boolean followupBlockedByCostGuard=false;
+        String followupNotSentOutcome="";
         lastUsageComplete=false;
         if(!enabled())outcome="not_configured";
         else if(call>maxCalls)outcome="quota_calls_exhausted";
@@ -492,7 +495,13 @@ final class ModelGateway {
                         if(validator!=null && !validator.test(alt.text))alt.outcome="invalid_schema_or_content";
                         else preferredFamily=ApiFamily.CHAT_COMPLETIONS;
                     }
-                    if(!alt.sent){latest=alt;break;}
+                    if(!alt.sent){
+                        if(!attempts.isEmpty()){
+                            followupNotSentOutcome=alt.outcome;
+                            followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(alt.outcome);
+                        }else latest=alt;
+                        break;
+                    }
                     attempts.add(alt.details());accountAttempt(model,alt);
                     latest=alt;
                     continue;
@@ -532,7 +541,13 @@ final class ModelGateway {
                 if("success".equals(retry.outcome) && validator!=null && !validator.test(retry.text)){
                     retry.outcome="invalid_schema_or_content";
                 }
-                if(!retry.sent){latest=retry;break;}
+                if(!retry.sent){
+                    if(!attempts.isEmpty()){
+                        followupNotSentOutcome=retry.outcome;
+                        followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(retry.outcome);
+                    }else latest=retry;
+                    break;
+                }
                 attempts.add(retry.details());accountAttempt(model,retry);
                 latest=retry;
             }
@@ -564,6 +579,8 @@ final class ModelGateway {
         entry.put("usage_complete",unknownUsage==0 && !attempts.isEmpty());
         entry.put("end_to_end_budget_ms",decisionBudgetMillis());
         entry.put("retries",Math.max(0,attempts.size()-1));
+        entry.put("followup_blocked_by_cost_guard",followupBlockedByCostGuard);
+        if(!followupNotSentOutcome.isBlank())entry.put("followup_not_sent_outcome",followupNotSentOutcome);
         entry.put("latency_ms",(System.nanoTime()-started)/1_000_000.0);
         entry.put("system_chars",system.length());entry.put("user_chars",user.length());
         entry.put("completion_chars",result==null?0:result.length());entry.put("usage",usage);
