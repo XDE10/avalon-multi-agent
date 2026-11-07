@@ -14,6 +14,65 @@ public final class StressTests {
         ArrayList<Integer> ids=new ArrayList<>(List.of(1,2,3,4,5,6));
         Collections.shuffle(ids,r);return ids.subList(0,n);
     }
+
+    /** Independent oracle: derived counts, legal ballots, role secrecy and quest attribution. */
+    private static void verifyState(Game g,int game,int step){
+        Map<String,Object> s=g.state();
+        String at="game="+game+" step="+step+" phase="+s.get("phase");
+        int good=((Number)s.get("good")).intValue(),evil=((Number)s.get("evil")).intValue();
+        @SuppressWarnings("unchecked") List<Map<String,Object>> quests=(List<Map<String,Object>>)s.get("quests");
+        @SuppressWarnings("unchecked") List<Map<String,Object>> ballots=(List<Map<String,Object>>)s.get("voteHistory");
+        check(good>=0 && evil>=0 && good+evil==quests.size() && quests.size()<=5,"Quest tally mismatch: "+at);
+        int goodDerived=0,evilDerived=0;
+        for(Map<String,Object> q:quests){
+            int fails=((Number)q.get("fails")).intValue();
+            @SuppressWarnings("unchecked") List<Integer> members=(List<Integer>)q.get("team");
+            check(members.size()>=2 && members.size()<=4 &&
+                new HashSet<>(members).size()==members.size(),"Invalid historical quest team: "+at);
+            int evilOnTeam=0;
+            for(int member:members)if(Game.evil(g.rolesForTests().get(member)))evilOnTeam++;
+            check(fails>=0 && fails<=evilOnTeam,"Impossible quest failures: "+at);
+            check(Boolean.valueOf(fails==0).equals(q.get("success")),"Quest success flag mismatch: "+at);
+            if(fails==0)goodDerived++;else evilDerived++;
+        }
+        check(good==goodDerived && evil==evilDerived,"Incorrect quest score: "+at);
+        int prevRound=0,prevAttempt=0;
+        for(Map<String,Object> b:ballots){
+            int r=((Number)b.get("round")).intValue(),a=((Number)b.get("attempt")).intValue();
+            check(r>=1 && r<=5 && a>=1 && a<=5 &&
+                (r>prevRound || (r==prevRound && a>prevAttempt)),"Ballot order invalid: "+at);
+            prevRound=r;prevAttempt=a;
+            @SuppressWarnings("unchecked") Map<Integer,Boolean> votes=(Map<Integer,Boolean>)b.get("votes");
+            check(votes.keySet().equals(Set.of(1,2,3,4,5,6)),"Ballot missing seats: "+at);
+            long yes=votes.values().stream().filter(Boolean.TRUE::equals).count();
+            check(Boolean.valueOf(yes>=4).equals(b.get("approved")),"Ballot threshold invalid: "+at);
+        }
+        check(ballots.size()>=quests.size(),"Quest without approved vote: "+at);
+        @SuppressWarnings("unchecked") List<Integer> team=(List<Integer>)s.get("team");
+        check(new HashSet<>(team).size()==team.size() && team.stream().allMatch(i->i>=1&&i<=6),
+            "Active team invalid: "+at);
+        check(team.isEmpty() || team.size()==Game.TEAM_SIZES[((Number)s.get("round")).intValue()-1],
+            "Active team size invalid: "+at);
+        String phase=String.valueOf(s.get("phase"));
+        if(!"FINISHED".equals(phase)){
+            check(!s.containsKey("reveal") && "".equals(s.get("winner")),"Premature secret or winner: "+at);
+        }else{
+            String winner=String.valueOf(s.get("winner")),ending=String.valueOf(s.get("ending"));
+            check(Set.of("GOOD","EVIL").contains(winner),"Invalid finished winner: "+at);
+            check(s.containsKey("reveal") && ((List<?>)s.get("reveal")).size()==6,"No final role reveal: "+at);
+            check(("GOOD".equals(winner) && good>=3) ||
+                ("EVIL".equals(winner) && (evil>=3 ||
+                    (good>=3 && ending.contains("刺客击中")) || ending.contains("五次"))),
+                "Winner contradicts game rules: "+at+" score="+good+"/"+evil+" ending="+ending);
+        }
+        @SuppressWarnings("unchecked") List<Map<String,Object>> players=(List<Map<String,Object>>)s.get("players");
+        for(Map<String,Object> p:players)
+            check(!p.containsKey("role") && !p.containsKey("faction"),"Private role leaked in roster: "+at);
+        @SuppressWarnings("unchecked") List<Map<String,Object>> events=(List<Map<String,Object>>)s.get("publicEvidence");
+        for(Map<String,Object> event:events)
+            check(!event.containsKey("selfRole") && !event.containsKey("privateIntel") &&
+                !event.containsKey("roleBySeat"),"Private role leaked in public ledger: "+at);
+    }
     public static void main(String[] argv){
         int games=argv.length>0?Integer.parseInt(argv[0]):5000;
         Random r=new Random(argv.length>1?Long.parseLong(argv[1]):20261106L);
@@ -33,6 +92,7 @@ public final class StressTests {
             act(g,"CONTINUE");
             int steps=0;
             while(!"FINISHED".equals(g.phaseForTests())){
+                verifyState(g,n,steps);
                 check(++steps<250,"Deadlock in game "+n+" phase "+g.phaseForTests());
                 Map<String,Object> s=g.state();
                 String phase=(String)s.get("phase");
@@ -83,6 +143,7 @@ public final class StressTests {
                     default -> throw new AssertionError("Unknown phase: "+phase);
                 }
             }
+            verifyState(g,n,steps);
             Map<String,Object> done=g.state();
             String faction=(String)done.get("winner");
             check(Set.of("GOOD","EVIL").contains(faction),"Invalid winner");

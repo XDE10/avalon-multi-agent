@@ -134,8 +134,17 @@ public final class EngineTests {
         check("EVIL".equals(g.state().get("winner")),"Evil wins fifth rejected proposal");
         check(String.valueOf(g.state().get("ending")).contains("五次"),"Rejection reason");
     }
+    /** A trailing empty team field must not be silently discarded by String.split. */
+    private static void rejectMalformedTeamCSV(){
+        Game g=new Game();action(g,"START",Map.of());action(g,"DRAW",arg("slot","0"));
+        action(g,"CONTINUE",Map.of());
+        set(g,"leader",1);
+        rejected(g,"PROPOSE",arg("team","1,2,"));
+        rejected(g,"PROPOSE",arg("team","1,2,,"));
+    }
     public static void main(String[] args) {
         long start=System.nanoTime();
+        rejectMalformedTeamCSV();
         forcedFifthRejection();
         midGameRestart();
         Map<String,Integer> roleFrequency=new TreeMap<>();
