@@ -194,9 +194,10 @@ final class ModelGateway {
             && model.toLowerCase(Locale.ROOT).contains("deepseek")){
             String fbModel=System.getenv().getOrDefault("JUFLOW_DEEPSEEK_MODEL","DeepSeek-V4.1-flash").trim();
             String fbEndpoint=juflowChatEndpoint();
-            if(!validJuflowEndpoint(fbEndpoint) && !"1".equals(System.getenv("AVALON_ALLOW_TEST_ENDPOINT")))
-                throw new IllegalArgumentException("JUFLOW_BASE_URL must use https://juflowai.com/v1");
-            juflowFallbackProvider=new ProviderConfig("juflow",fallbackKey,fbModel,fbEndpoint,false,session+"-juflow");
+            if(!validJuflowEndpoint(fbEndpoint) && !"1".equals(System.getenv("AVALON_ALLOW_TEST_ENDPOINT"))){
+                System.err.println("ERROR: JUFLOW_BASE_URL must use https://juflowai.com/v1");
+                juflowFallbackProvider=null;
+            }else juflowFallbackProvider=new ProviderConfig("juflow",fallbackKey,fbModel,fbEndpoint,false,session+"-juflow");
         }else juflowFallbackProvider=null;
         maxCalls=boundedInt(System.getenv().getOrDefault("AVALON_AI_MAX_CALLS_PER_AGENT","80"),80,1,600);
         int baseTimeout=configuredTimeoutSeconds();
