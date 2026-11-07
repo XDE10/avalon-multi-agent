@@ -68,4 +68,4 @@ jobs:
           java -cp bin avalon.PersonaTests
           java -cp bin avalon.InteractionTests
           java -cp bin avalon.OpenCodeModelTests
-          java -cp game/bin avalon.OpenCodeModelTests
+          java -cp ../game/bin avalon.OpenCodeModelTests
