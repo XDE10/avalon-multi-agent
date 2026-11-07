@@ -74,9 +74,9 @@ final class BotAgent {
         if(Thread.currentThread().isInterrupted())return;
         AuditLog.record(Map.of("kind","agent_fallback","seat",seat,"model",modelGateway.model,"action",action,"reason",reason));
     }
-    private void auditInvalidDecision(String reason){
+    private void auditInvalidDecision(String action,String reason){
         AuditLog.record(Map.of("kind","model_validation_failure","seat",seat,
-            "model",modelGateway.model,"action","decision","reason",reason));
+            "model",modelGateway.model,"action",action,"reason",reason));
     }
     private void remember(String statement){
         if(personalHistory.size()>300)personalHistory.remove(0);
@@ -240,9 +240,11 @@ final class BotAgent {
     private Map<?,?> decision(String action,String instruction,List<String> publicLog,Predicate<Map<?,?>> validator,String retryHint){
         AuditLog.beginAction();
         if(!modelGateway.enabled())return Map.of();
+        String toolName=GameToolCalling.nameForAction(action);
         try{
             String history=authoritativeEvidence+"\n"+PublicMemory.render(publicLog);
-            String system=systemInfo()+" 现在你要作出自己的一项行动。必须只输出一个合法 JSON 对象，禁止代码块、解释或系统信息。行动必须与你的阵营目标和本轮公开表态保持逻辑一致。";
+            String system=systemInfo()+" 现在你要作出自己的一项行动。"+
+                GameToolCalling.actionDirective(toolName)+" 行动必须与你的阵营目标和本轮公开表态保持逻辑一致。";
             List<String> recentOwn = personalHistory.size() > 6
                 ? personalHistory.subList(personalHistory.size() - 6, personalHistory.size())
                 : personalHistory;
@@ -250,14 +252,17 @@ final class BotAgent {
                 "\n你的公开证据笔记：\n"+String.join("\n",evidenceNotes);
             String value=modelGateway.completeToolValid(system,user,0.20,320,candidate->{
                 Map<?,?> parsed=Json.extractObject(candidate);
-                return parsed!=null && GameToolCalling.validArguments(GameToolCalling.nameForAction(action),parsed)
+                return parsed!=null && GameToolCalling.validArguments(toolName,parsed)
                     && (validator==null || validator.test(parsed));
-            },retryHint!=null?retryHint:"刚才输出的 JSON 格式不合法或字段缺失，请严格只输出要求的 JSON 对象。",GameToolCalling.nameForAction(action));
-            if(value==null){auditInvalidDecision("no_valid_model_response");return Map.of();}
+            },retryHint,toolName);
+            if(value==null){auditInvalidDecision(action,"no_valid_native_tool_call:"+modelGateway.lastOutcome);return Map.of();}
             Map<?,?> map=Json.extractObject(value);
             if(map!=null)return map;
-            auditInvalidDecision("invalid_json");return Map.of();
-        }catch(Exception ignored){auditInvalidDecision("invalid_json");return Map.of();}
+            auditInvalidDecision(action,"invalid_native_tool_arguments:"+modelGateway.lastOutcome);return Map.of();
+        }catch(Exception e){
+            auditInvalidDecision(action,"native_tool_exception:"+e.getClass().getSimpleName());
+            return Map.of();
+        }
     }
 
     private List<Integer> heuristicPropose(int size,List<Integer> pool){
@@ -301,10 +306,10 @@ final class BotAgent {
         String prompt = beliefDigest(List.of(), seat, quest, 1) +
             "你是队长。当前任务轮次 "+quest+"，必须从这些席位 "+pool+" 中提名恰好 "+size+" 位。" +
             "请结合公开任务结果与嫌疑度选择最符合你阵营利益的队伍（通常应包含你自己 #"+seat+"，好人应避开高嫌疑席位）。" +
-            "请输出 {\"team\":[席位编号,...]}。";
+            "请提交最终队伍名单。";
         Map<?,?> answer=decision("propose",prompt,publicHistory,
             m -> validateProposedTeam(m,size,pool)!=null,
-            "请严格输出 {\"team\":[...]}，数组必须恰好包含 "+size+" 个在 "+pool+" 中互不重复的整数编号。");
+            "队伍必须恰好包含 "+size+" 个来自 "+pool+" 的不同席位。");
         List<Integer> validated = validateProposedTeam(answer, size, pool);
         if (validated != null) return validated;
         if(modelGateway.enabled())auditFallback("propose","invalid_or_absent_team");
@@ -315,10 +320,10 @@ final class BotAgent {
     List<Integer> reviewProposal(int size,int quest,int attempt,List<Integer> original,List<String> discussion){
         String prompt="【队长最终复核】第"+quest+"轮第"+attempt+"次提名；你的初始名单="+original+
             "。现在已经听取全体讨论。可保留原名单，或仅在有实际新证据时调整，不要为了演示强行改选。"+
-            "只能从1至6选择恰好 "+size+" 位互不重复的队员。请仅输出 {\"team\":[...],\"reason\":\"一句公开理由\"}。";
+            "只能从1至6选择恰好 "+size+" 位互不重复的队员，并用一句简短公开理由说明最终决定。";
         Map<?,?> answer=decision("review_proposal",prompt,discussion,
             m->validateProposedTeam(m,size,List.of(1,2,3,4,5,6))!=null,
-            "必须只输出合法JSON，包含字段 team，恰好 "+size+" 位整数编号。");
+            "最终队伍必须恰好包含 "+size+" 位不同玩家；请用一句简短理由说明最终决定。");
         List<Integer> checked=validateProposedTeam(answer,size,List.of(1,2,3,4,5,6));
         if(checked==null){
             if(modelGateway.enabled())auditFallback("review_proposal","missing_or_illegal_review");
@@ -380,10 +385,10 @@ final class BotAgent {
             consistencyHint + "\n" +
             "轮次 "+quest+"，第 "+attempt+" 次提名，队伍席位 "+team+"。队长席位为 #"+leader+"。" +
             "如果你自己是队长，你已公开提出这支队伍，通常应投赞成，除非你能说明充分的反对原因。" +
-            "你要对该提名投赞成或反对票，只输出 {\"approve\":true} 或 {\"approve\":false}。";
+            "请对该提名作出赞成或反对的秘密投票。";
         Map<?,?> answer=decision("vote",prompt,publicHistory,
             m -> Json.extractBoolean(m,"approve","赞成","反对")!=null,
-            "请严格只输出 {\"approve\":true} 或 {\"approve\":false}。");
+            "请明确选择赞成或反对，不要弃权。");
         Boolean b = Json.extractBoolean(answer,"approve","赞成","反对");
         if (b != null) return b;
         if(modelGateway.enabled())auditFallback("vote","invalid_or_absent_approve");
@@ -412,10 +417,10 @@ final class BotAgent {
         String prompt = "你是邪恶阵营的任务成员。第 "+quest+" 次任务，参与名单 "+Game.teamText(team)+"。"+
             tacticalNote +
             (allyOnTeam?"你的邪恶同伴也在队中，考虑是否由一人出失败卡、另一人保留掩护；但你们无法读取对方的秘密选择。":"")+
-            "你可以秘密交成功或失败卡。只输出 {\"fail\":true} 或 {\"fail\":false}。";
+            "请根据阵营目标秘密选择提交成功卡或失败卡。";
         Map<?,?> answer=decision("sabotage",prompt,publicHistory,
             m -> Json.extractBoolean(m,"fail","失败","成功")!=null,
-            "请严格只输出 {\"fail\":true} 或 {\"fail\":false}。");
+            "请在成功卡与失败卡之间作出一个明确选择。");
         Boolean b = Json.extractBoolean(answer,"fail","失败","成功");
         if (b != null) return b;
         if(modelGateway.enabled())auditFallback("sabotage","invalid_or_absent_fail");
@@ -459,13 +464,13 @@ final class BotAgent {
         }
         String prompt = "你是刺客，正义已完成三次任务成功。你只能在这些合法席位 "+goodCandidates+" 中选择一人刺杀梅林；你不知道真正梅林是谁。" +
             "各候选人精准识破邪恶队伍与发言线索统计：" + String.join("、", clues) + "。" +
-            "只输出 {\"target\":席位编号}。";
+            "请提交刺杀目标。";
         Map<?,?> answer=decision("assassinate",prompt,publicHistory,
             m -> {
                 Integer t = Json.extractSeatInt(m.get("target"));
                 return t != null && goodCandidates.contains(t);
             },
-            "请从合法席位 "+goodCandidates+" 中选出一人，严格只输出 {\"target\":席位编号}。");
+            "刺杀目标必须从合法席位 "+goodCandidates+" 中选择一人。");
         Integer target = Json.extractSeatInt(answer.get("target"));
         if(target != null && goodCandidates.contains(target))return target;
         if(modelGateway.enabled())auditFallback("assassinate","invalid_or_absent_target");
