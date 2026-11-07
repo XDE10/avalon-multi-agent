@@ -117,7 +117,7 @@ try:
                 seat3 = next(event for event in calls if event["seat"] == 3)
                 assert seat3["outcome"] == "success" and seat3["usage_complete"] is False, seat3
                 assert "usage_unknown_after_success" in proc.stderr, proc.stderr
-                assert sum(event["outcome"] == "success" for event in calls) == 5, calls
+                assert sum(event["outcome"] == "success" for event in calls) == 6, calls
                 print("PASS preflight continues remaining seats but rejects billable run when a successful response omits usage")
 finally:
     server.shutdown()
