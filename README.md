@@ -24,7 +24,7 @@ bash scripts/setup_env.sh
 
 Open the repository-root `.env` file (at `D:\Avalon\avalon-multi-agent\.env` on the Windows setup), put your **rotated OpenCode Go key** after `OPENCODE_GO_API_KEY=`, and save. Do not put the key in GitHub, Java source, a command line, or chat. The `.env.example` starts with `AVALON_REAL_GAMES=1` and conservative request/cost estimates for the first live smoke test.
 
-Both `game/scripts/run.sh` and `agent-tests/scripts/run_10_real_games.sh` load this repository-root `.env` automatically. The PowerShell Web launcher loads it too. Existing environment variables exported in the terminal take precedence over `.env`. The loader parses values as data (it does not execute shell commands). Build and offline CI scripts do not load `.env` and never make paid API calls.
+Both `game/scripts/run.sh` and `agent-tests/scripts/run_10_real_games.sh` load this repository-root `.env` automatically. On Windows 11, the recommended path is WSL Ubuntu: `cd /mnt/d/Avalon/avalon-multi-agent && bash game/scripts/run.sh`, then open `http://127.0.0.1:8765/` in the Windows browser. Stop with Ctrl+C. No PowerShell launcher or manual port forwarding is normally needed. The PowerShell Web launcher loads it too. Existing environment variables exported in the terminal take precedence over `.env`. The loader parses values as data (it does not execute shell commands). Build and offline CI scripts do not load `.env` and never make paid API calls.
 
 To confirm Git will ignore your local key file:
 
@@ -39,7 +39,7 @@ Seats **#2 and #6** keep OpenCode Go DeepSeek as primary. When that provider ret
 
 The Juflow overview documents `https://juflowai.com/v1` as the OpenAI Base URL and lists `DeepSeek-V4.1-flash` as a model ID. Native Tool Calling is not assumed from the overview: preflight sends a real `propose_team` function call and refuses live-game admission if Juflow does not return a valid native tool call.
 
-Juflow credential setup is a **one-time operation**, not part of normal game startup. The helper first reuses `JUFLOW_API_KEY` from the current process environment, then the repository-root `.env`; it asks for a key only if neither source has one. When setup is needed, run this once from Windows PowerShell:
+Juflow credential setup is a **one-time operation**, not part of normal game startup. The helper first reuses `JUFLOW_API_KEY` from the current process environment, then the repository-root `.env`; it asks for a key only if neither source has one. When setup is needed, run this once from WSL Ubuntu:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_juflow_fallback.ps1
