@@ -104,7 +104,7 @@ def run_test():
     try:
         for model, _family in MODELS:
             for scenario in ("success", "wrong_name", "bad_type", "multiple", "forbidden",
-                             ("unsupported_native", "legacy_extra_field", "legacy_bad_type")):
+                             "unsupported_native", "legacy_extra_field", "legacy_bad_type"):
                 server.scenario = scenario
                 result = subprocess.run(["java", "-cp", str(ROOT / "bin"),
                     "avalon.NativeToolHttpProbe", model, "cast_vote",
