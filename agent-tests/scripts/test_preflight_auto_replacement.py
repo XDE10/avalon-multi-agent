@@ -89,4 +89,19 @@ try:
         assert 'mimo-v2.6-flash-free' not in seen,seen
         print('PASS: paid fallback candidates remain opt-in; seat 4 paid primary is always allowed')
         print('PASS: seat 4 never downgrades to free MiMo/Beam; verified assignments reach the separate game JVM')
+
+        # Even an explicit stale .env override must not put seat 4 back on a free model.
+        seen.clear()
+        env_free_override=dict(env)
+        for index in range(1,7):env_free_override.pop('AVALON_SEAT_'+str(index)+'_MODEL',None)
+        env_free_override['AVALON_SEAT_4_MODEL']='mimo-v2.6-flash-free'
+        env_free_override['AVALON_EFFECTIVE_MODELS_FILE']=str(Path(temp)/'free_override_models.env')
+        env_free_override['AVALON_AUDIT_FILE']=str(Path(temp)/'free_override_events.jsonl')
+        probe_free=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=str(ROOT),
+                                  env=env_free_override,capture_output=True,text=True,timeout=30)
+        assert probe_free.returncode==3,(probe_free.stdout,probe_free.stderr)
+        assert 'free model mimo-v2.6-flash-free is disabled' in probe_free.stderr,probe_free.stderr
+        assert 'mimo-v2.6-flash-free' not in seen,seen
+        assert not Path(env_free_override['AVALON_EFFECTIVE_MODELS_FILE']).exists()
+        print('PASS: seat 4 rejects a stale explicit free-MiMo override before making that model request')
 finally:srv.shutdown()
