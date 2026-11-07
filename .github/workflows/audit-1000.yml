@@ -1,0 +1,33 @@
+name: 1000-game Avalon Tool Calling audit
+on:
+  pull_request:
+    paths:
+      - 'game/src/**'
+      - 'agent-tests/src/**'
+      - 'agent-tests/scripts/**'
+      - 'scripts/audit_1000.sh'
+      - '.github/workflows/audit-1000.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deep-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run 1000+ complete games in each engine and native tool fuzz
+        run: bash scripts/audit_1000.sh
+      - name: Upload reproducible audit logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tool-calling-1000-audit
+          path: |
+            reports/tool_calling_1000_*.log
+            reports/tool_calling_1000_latest.txt
+          retention-days: 14
