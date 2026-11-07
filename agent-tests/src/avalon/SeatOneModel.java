@@ -98,10 +98,12 @@ final class SeatOneModel {
         AuditLog.beginAction();
         String value=gateway.completeToolValid(system(state,true),context(state,instruction),0.20,320,candidate->{
             Map<?,?> parsed=Json.extractObject(candidate);
-            return parsed!=null && !parsed.isEmpty() && (validator==null || validator.test(parsed));
+            return parsed!=null && GameToolCalling.validArguments(GameToolCalling.nameForAction(action),parsed)
+                && (validator==null || validator.test(parsed));
         },retryHint!=null?retryHint:"刚才格式不合法，请严格按字段格式只输出 JSON 对象。",GameToolCalling.nameForAction(action));
         Map<?,?> obj=Json.extractObject(value);
-        if(obj!=null && (validator==null || validator.test(obj)))return obj;
+        if(obj!=null && GameToolCalling.validArguments(GameToolCalling.nameForAction(action),obj)
+            && (validator==null || validator.test(obj)))return obj;
         invalidDecision(action,"no_valid_json_after_retry");
         return Map.of();
     }
