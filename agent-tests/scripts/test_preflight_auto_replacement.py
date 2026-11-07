@@ -74,6 +74,9 @@ try:
         seen.clear()
         env_no_paid=dict(env)
         env_no_paid.pop('AVALON_ALLOW_PAID_MODEL_FALLBACK',None)
+        # The previous game JVM received verified seat assignments. Remove them
+        # before this independent preflight so it tests defaults, not overrides.
+        for index in range(1,7):env_no_paid.pop('AVALON_SEAT_'+str(index)+'_MODEL',None)
         env_no_paid['AVALON_EFFECTIVE_MODELS_FILE']=str(Path(temp)/'no_paid_models.env')
         env_no_paid['AVALON_AUDIT_FILE']=str(Path(temp)/'no_paid_events.jsonl')
         probe_no_paid=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=str(ROOT),
