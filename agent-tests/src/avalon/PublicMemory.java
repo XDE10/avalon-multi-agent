@@ -69,7 +69,37 @@ final class SpeechGuard {
     private static final String SENTENCE_ENDS = "。！？!?…；;";
     private static final String CLAUSE_BREAKS = "，,、：:";
 
+    /** Hard cap for one public utterance (chat bubble). Applies to AI and human alike. */
+    static final int SPEECH_MAX = 70;
+    /** Upper bound we ask models for; the extra room absorbs punctuation repairs. */
+    static final int SPEECH_TARGET = 60;
+    /** Review reason shown in the timeline. */
+    static final int REASON_MAX = 40;
+    private static final Pattern FORMAL = Pattern.compile("首先|其次|再次|最后，|综上|总而言之|基于以上|从逻辑上|值得注意的是|由此可见|一方面|另一方面");
+
     private SpeechGuard() {}
+
+    /** Raw model text is longer than a bubble allows (before any truncation). */
+    static boolean tooLong(String raw) {
+        if (raw == null) return false;
+        String t = raw.replaceAll("\\s+", "");
+        return t.length() > SPEECH_MAX;
+    }
+    /** Reads like a written report rather than table talk. */
+    static boolean tooFormal(String s) {
+        if (s == null) return false;
+        Matcher m = FORMAL.matcher(s);
+        int hits = 0;
+        while (m.find()) hits++;
+        return hits >= 2;
+    }
+    /** Cuts to the bubble cap at a sentence boundary (used only when every retry was too long). */
+    static String fitBubble(int seat, String raw) {
+        String text = sanitize(seat, raw);
+        if (text.length() <= SPEECH_MAX) return text;
+        String cut = truncateAtBoundary(text, SPEECH_MAX);
+        return cut.length() > SPEECH_MAX ? cut.substring(0, SPEECH_MAX - 1) + "。" : cut;
+    }
 
     static String sanitize(int seat, String raw) {
         if (raw == null) return "";
@@ -96,8 +126,8 @@ final class SpeechGuard {
         text = text.replaceAll("(?i)\\btrue\\b", "赞成").replaceAll("(?i)\\bfalse\\b", "反对");
         text = text.replaceAll("\\[([1-6]),\\s*([1-6])\\]", "#$1、#$2");
 
-        if (text.length() > 156) {
-            text = truncateAtBoundary(text, 156);
+        if (text.length() > SPEECH_MAX - 2) {
+            text = truncateAtBoundary(text, SPEECH_MAX - 2);
         }
 
         if (text.length() >= 22 && DANGLING_SUFFIX.matcher(text).matches()) {
@@ -122,20 +152,20 @@ final class SpeechGuard {
         text = balancePair(text, '「', '」');
         text = balancePair(text, '（', '）');
 
-        if (text.length() > 160) {
-            text = truncateAtBoundary(text, 159);
+        if (text.length() > SPEECH_MAX) {
+            text = truncateAtBoundary(text, SPEECH_MAX - 1);
             if (!text.isEmpty() && "。！？!?…".indexOf(text.charAt(text.length() - 1)) < 0) {
-                text = text.substring(0, Math.min(159, text.length())) + "。";
+                text = text.substring(0, Math.min(SPEECH_MAX - 1, text.length())) + "。";
             }
         }
         return text;
     }
 
     static boolean isCompleteAndValid(String s) {
-        if (s == null || s.length() < 8 || s.length() > 160) return false;
+        if (s == null || s.length() < 4 || s.length() > SPEECH_MAX) return false;
         if (DEBUG_LEAK.matcher(s).find()) return false;
         if (s.contains("作为AI") || s.contains("作为语言模型") || s.contains("系统提示")) return false;
-        if (s.length() < 16 && DANGLING_SUFFIX.matcher(s).matches()) return false;
+        if (s.length() < 12 && DANGLING_SUFFIX.matcher(s).matches()) return false;
         return true;
     }
 
@@ -187,11 +217,11 @@ final class SpeechGuard {
     private static String truncateAtBoundary(String text, int maxLen) {
         if (text.length() <= maxLen) return text;
         int bestSentence = lastIndexOfAny(text, SENTENCE_ENDS, maxLen - 1);
-        if (bestSentence >= 24) {
+        if (bestSentence >= Math.min(24, maxLen / 3)) {
             return text.substring(0, bestSentence + 1).strip();
         }
         int bestClause = lastIndexOfAny(text, CLAUSE_BREAKS, maxLen - 2);
-        if (bestClause >= 24) {
+        if (bestClause >= Math.min(24, maxLen / 3)) {
             return text.substring(0, bestClause).strip() + "。";
         }
         return text.substring(0, maxLen - 1).strip() + "。";

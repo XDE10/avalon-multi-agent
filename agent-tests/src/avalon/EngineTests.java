@@ -68,7 +68,7 @@ public final class EngineTests {
     private static int finishGame(Game g){
         int steps=0;
         while(!"FINISHED".equals(g.state().get("phase"))) {
-            if(++steps>130)throw new AssertionError("Deadlocked at "+Json.stringify(g.state()));
+            if(++steps>260)throw new AssertionError("Deadlocked at "+Json.stringify(g.state()));
             String phase=(String)g.state().get("phase");
             switch(phase) {
                 case "DISCUSSION" -> {
@@ -80,7 +80,9 @@ public final class EngineTests {
                         rejected(g,"PROPOSE",arg("team","1,1"));
                         action(g,"PROPOSE",arg("team",String.join(",",chosen)));
                     }
-                    if((Integer)g.state().get("speakingRemaining")>0) action(g,"SKIP_DISCUSSION",Map.of());
+                    rejected(g,"SKIP_DISCUSSION",Map.of());
+                    rejected(g,"REPLY",arg("target","2"));
+                    finishTalk(g);
                     action(g,"OPEN_VOTE",Map.of());
                 }
                 case "VOTE" -> {
@@ -94,6 +96,12 @@ public final class EngineTests {
                 }
                 case "QUEST_REVEAL" -> action(g,"CONTINUE",Map.of());
                 case "ASSASSINATE" -> {
+                    check(((List<?>)g.state().get("evilSeats")).size()==2,"Evil revealed for the assassination talk");
+                    if(Boolean.TRUE.equals(g.state().get("humanTurn"))){action(g,"SAY",arg("text","我觉得#3最像梅林。"));break;}
+                    if((Integer)g.state().get("speakingRemaining")>0){
+                        if("ASSASSIN".equals(role(g,1)))rejected(g,"ASSASSINATE",arg("target","2"));
+                        action(g,"NEXT_SPEAKER",Map.of());break;
+                    }
                     if("ASSASSIN".equals(role(g,1))){
                         int ally=seatForRole(g,"MORGANA");
                         rejected(g,"ASSASSINATE",arg("target","1"));
@@ -111,6 +119,20 @@ public final class EngineTests {
         check(((List<?>)g.state().get("reveal")).size()==6,"Six identities revealed");
         rejected(g,"VOTE",arg("approve","true"));
         return steps;
+    }
+    /** Plays every turn in order; the human speaks or passes when its turn comes. */
+    private static void finishTalk(Game g){
+        int guard=0;
+        while((Integer)g.state().get("speakingRemaining")>0){
+            check(++guard<20,"Discussion did not terminate");
+            if(Boolean.TRUE.equals(g.state().get("humanTurn"))){
+                if(guard%2==0)action(g,"PASS",Map.of());
+                else action(g,"SAY",arg("text","#3 你上轮咋投的赞成？"));
+            }else{
+                rejected(g,"SAY",arg("text","插话"));
+                action(g,"NEXT_SPEAKER",Map.of());
+            }
+        }
     }
     private static void set(Game g,String field,Object value) {
         try {

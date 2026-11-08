@@ -17,9 +17,10 @@ public final class R7RegressionTests {
             tested++;
             check(((List<?>)s.get("team")).size()==2,"AI captain did not propose before debate");
             check(((List<?>)s.get("messages")).isEmpty(),"AIs must not speak in parallel on entry");
-            check((int)s.get("speakingRemaining")==5,"Other people should get to discuss the proposal");
+            check((int)s.get("speakingRemaining")==6,"Everyone, the human included, discusses the proposal");
             check(String.join("\n",(List<String>)s.get("timeline")).contains("初步队伍"),"Proposal absent in public history");
-            act(game,"NEXT_SPEAKER",Map.of());
+            if(Boolean.TRUE.equals(game.state().get("humanTurn")))act(game,"SAY",Map.of("text","我先说两句。"));
+            else act(game,"NEXT_SPEAKER",Map.of());
             check(((List<?>)game.state().get("messages")).size()==1,"First response was not serial");
         }
         check(tested>=50,"Not enough AI-led games tested");

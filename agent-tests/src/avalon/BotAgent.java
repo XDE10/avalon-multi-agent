@@ -49,7 +49,7 @@ final class BotAgent {
     }
     String roleKnowledgeDescription(){
         return switch(role){
-            case "MERLIN" -> "你秘密知道"+knowledge+"是两名邪恶阵营玩家，但不知道他们各自是刺客还是莫甘娜；必须隐藏自己的梅林身份。";
+            case "MERLIN" -> "你秘密知道"+knowledge+"是两名邪恶阵营玩家，但不知道他们各自是刺客还是莫甘娜。";
             case "PERCIVAL" -> "你看到"+knowledge+"两名梅林候选，其中一位是真梅林，另一位是伪装的莫甘娜；你无法分辨。";
             case "MORGANA" -> "你知道"+knowledge+"中的那位是你的邪恶同伴刺客；你可以伪装梅林欺骗派西维尔。";
             case "ASSASSIN" -> "你知道"+knowledge+"中的那位是你的邪恶同伴莫甘娜；终局须猜测梅林，而不是提前知道梅林身份。";
@@ -65,8 +65,9 @@ final class BotAgent {
     String systemInfo() {
         return "【你的座位与人格】你扮演 #"+seat+"（"+Game.name(seat)+"）。"+profile.corePrompt()+
             "\n【本局秘密身份】你本局的身份是"+Game.roleName(role)+"（"+(evil()?"邪恶":"正义")+"阵营）。"+
-            roleKnowledgeDescription()+profile.rolePrompt(role)+
-            "除上述合法知识之外，你不知道其他人的真实身份。";
+            roleKnowledgeDescription()+"除此之外，你不知道其他人的真实身份。"+
+            "\n"+RoleGuides.prompt(role)+
+            "\n"+profile.rolePrompt(role);
     }
 
     private int goodWins(){int n=0;for(QuestObservation q:questEvidence)if(q.fails()==0)n++;return n;}
@@ -220,37 +221,77 @@ final class BotAgent {
     }
 
     String speak(int quest,int attempt,int leader,List<Integer> proposed,List<String> publicHistory){
+        String task = proposed.isEmpty()
+            ? "队长 #" + leader + " 还没公布名单。轮到你说话了：你希望这轮带谁、不带谁？"
+            : leader == seat
+            ? "你是队长，名单 " + Game.teamText(proposed) + " 是你定的。大家说完了，轮到你收尾：说说为啥这么选，回一下针对你的质疑。"
+            : "轮到你发言了。名单是 " + Game.teamText(proposed) + "。表个态（赞成还是反对、想换谁），给一个理由；可以回应前面某个人，也可以跳身份、保人、踩人。";
+        return publicSpeech("speak",task,quest,attempt,leader,proposed,publicHistory,discussionPointers(publicHistory));
+    }
+
+    /** Reply round: this seat was called out after its own turn and may answer once. */
+    String speakReply(int quest,int attempt,int leader,List<Integer> proposed,List<String> publicHistory,String trigger){
+        String task="回应环节：你在自己发言之后被点名了"+(trigger==null||trigger.isBlank()?"":"——"+trigger)
+            +"。用一句话回应：解释、反驳、反问，或者顺势甩锅都行。";
+        return publicSpeech("reply",task,quest,attempt,leader,proposed,publicHistory,"");
+    }
+
+    /** Public evil discussion right before the assassination; both evil roles are revealed. */
+    String assassinationTalk(List<Integer> candidates,List<String> publicHistory){
+        String task=RoleGuides.assassinationTalk(role)+" 可选的刺杀对象："+Game.teamText(candidates)+"。";
+        if(!modelGateway.enabled())return heuristicMerlinGuess(candidates,publicHistory);
+        String line=publicSpeech("assassination_talk",task,0,0,-1,List.of(),publicHistory,"");
+        return line;
+    }
+    private String heuristicMerlinGuess(List<Integer> candidates,List<String> publicHistory){
+        Map<Integer,Double> evidence=computeMerlinEvidence(candidates,publicHistory);
+        int best=candidates.get(0);
+        for(int id:candidates)if(evidence.getOrDefault(id,0.0)>evidence.getOrDefault(best,0.0))best=id;
+        String line="我觉得#"+best+"最像梅林，他躲坏人躲得太准了。";
+        remember(line);
+        return line;
+    }
+
+    /**
+     * One public utterance with bubble-size enforcement. Over-long or report-like replies
+     * are retried once or twice; if the model never fits, its best answer is cut at a
+     * sentence boundary instead of falling back to a canned line.
+     */
+    private String publicSpeech(String action,String task,int quest,int attempt,int leader,List<Integer> team,
+                                List<String> publicHistory,String pointers){
         AuditLog.beginAction();
-        if(!modelGateway.enabled())return localFallback(leader,proposed,publicHistory);
+        if(!modelGateway.enabled())return localFallback(leader,team,publicHistory);
         try{
-            String task = proposed.isEmpty()
-                ? "队长 #" + leader + " 还没有公布名单。现在轮到你公开发言：说说你希望这一轮带谁、不带谁，以及你依据的公开记录。"
-                : leader == seat
-                ? "你是本轮队长，名单 " + Game.teamText(proposed) + " 是你提出的。现在轮到你最后发言：说明选人理由，并回应前面针对你或名单的质疑。"
-                : "现在轮到你公开发言。回应最近与你相关的发言或队长 #" + leader + " 的名单 " + Game.teamText(proposed)
-                    + "，说明你倾向赞成还是反对，以及你依据的公开记录。";
-            task += "按你自己的性格说话：有时果断、有时犹豫，不要写成推理报告，也不要一味附和。只输出这段发言。";
+            String fullTask=task+" 一到两句，"+SpeechGuard.SPEECH_TARGET+" 字以内，口语化，只输出这句话。";
             String system=systemInfo();
-            String context=userPrompt(publicHistory,situation(quest,attempt,leader,proposed),
-                discussionPointers(publicHistory),task);
-            double temp=Math.min(0.85,0.58+profile.volatility()*0.22+profile.initiative()*0.06);
+            String context=userPrompt(publicHistory,situation(quest,attempt,leader,team),pointers,fullTask);
+            double temp=Math.min(0.9,0.62+profile.volatility()*0.22+profile.initiative()*0.06);
             boolean official=modelGateway.officialEndpoint();
-            String value=modelGateway.completeValid(system,context,temp,380,candidate->{
+            String[] overLong={null};
+            String value=modelGateway.completeValid(system,context,temp,320,candidate->{
                 String cleaned=SpeechGuard.sanitize(seat,candidate);
+                if(SpeechGuard.tooLong(candidate)){
+                    String fitted=SpeechGuard.fitBubble(seat,candidate);
+                    if(SpeechGuard.isCompleteAndValid(fitted))overLong[0]=fitted;
+                    return false;
+                }
                 if(!SpeechGuard.isCompleteAndValid(cleaned))return false;
+                if(SpeechGuard.tooFormal(cleaned))return false;
                 if(!evil() && publicLedger!=null && !SpeechFactVerifier.contradictions(cleaned,publicLedger).isEmpty())return false;
                 if(official && SpeechGuard.isRepetitive(cleaned,personalHistory,publicHistory))return false;
                 return true;
-            },"刚才的发言不完整或与之前重复。请直接点名回应上一位发言者，明确评价当前提名名单，输出一段完整自然的中文（25～110字），不要输出JSON。");
-            if(value==null){auditFallback("speak","no_valid_model_response");return localFallback(leader,proposed,publicHistory);}
-            String answer=SpeechGuard.sanitize(seat,value);
-            if(!SpeechGuard.isCompleteAndValid(answer)){auditFallback("speak","response_length_invalid");return localFallback(leader,proposed,publicHistory);}
+            },"刚才那句不合适（太长、太书面、和之前重复，或者跟裁判公布的事实对不上）。重新说一句，"
+                +SpeechGuard.SPEECH_TARGET+" 字以内，像朋友聊天那样说，不要列点。");
+            String answer=value==null?overLong[0]:SpeechGuard.sanitize(seat,value);
+            if(answer==null){auditFallback(action,"no_valid_model_response");return localFallback(leader,team,publicHistory);}
+            if(!SpeechGuard.isCompleteAndValid(answer)){auditFallback(action,"response_length_invalid");return localFallback(leader,team,publicHistory);}
+            if(value==null)AuditLog.record(Map.of("kind","speech_fitted_to_bubble","seat",seat,"model",modelGateway.model,"action",action));
             remember(answer);
-            lastRoundSpeech=answer;
-            lastSpeechRound=quest;
-            lastSpeechAttempt=attempt;
+            if("speak".equals(action)||"reply".equals(action)){
+                lastRoundSpeech=answer;lastSpeechRound=quest;lastSpeechAttempt=attempt;
+            }
             return answer;
-        }catch(Exception ignored){auditFallback("speak","invalid_model_output");return localFallback(leader,proposed,publicHistory);}
+        }catch(Exception ignored){auditFallback(action,"invalid_model_output");return localFallback(leader,team,publicHistory);}
     }
 
     /** The LLM may propose legal actions, but Java remains the sole authority. */
@@ -335,7 +376,7 @@ final class BotAgent {
             "请重新评估这支队伍：如果讨论里出现了让你改变判断的理由（例如有人给出了你之前没注意到的票型或任务矛盾），就修改名单；"+
             "如果你仍然认为原名单最好，就维持。两种选择都正常，关键是理由要来自公开记录。"+
             "最终名单必须从 1 至 6 中选择恰好 "+size+" 位互不重复的玩家。"+
-            "reason 参数写一句会公开展示给所有玩家的理由（20～60 字），说明你为什么维持或修改。";
+            "reason 参数写一句会公开展示给所有玩家的理由（"+SpeechGuard.REASON_MAX+" 字以内，口语化），说明你为什么维持或修改。";
         Map<?,?> answer=decision("review_proposal","第"+quest+"轮第"+attempt+"次·复核",situation(quest,attempt,seat,original),
             prompt,discussion,
             m->validateProposedTeam(m,size,List.of(1,2,3,4,5,6))!=null,
@@ -346,6 +387,7 @@ final class BotAgent {
             return new ReviewResult(List.copyOf(original),"");
         }
         String reason=answer.get("reason") instanceof String r?SpeechGuard.sanitize(seat,r):"";
+        if(reason.length()>SpeechGuard.REASON_MAX)reason=SpeechGuard.fitBubble(seat,reason.substring(0,SpeechGuard.REASON_MAX));
         if(!SpeechGuard.isCompleteAndValid(reason))reason="";
         return new ReviewResult(checked,reason);
     }
@@ -395,7 +437,7 @@ final class BotAgent {
             consistencyHint.append("这支队伍是你自己作为队长确定的；除非你改变了判断，通常应当赞成。");
         } else if (lastSpeechRound == quest && lastSpeechAttempt == attempt && !lastRoundSpeech.isBlank()) {
             consistencyHint.append("你本轮公开说过：『").append(lastRoundSpeech)
-                .append("』。投票应与这段表态一致；如果你改变了主意，应当是因为之后出现了新的理由。");
+                .append("』。票型投完会公开，如果和你说的不一样，想好到时候怎么解释。");
         }
         String prompt = consistencyHint +
             "现在对名单 "+Game.teamText(team)+" 进行秘密投票：赞成或反对。票型会在所有人投完后公开。";

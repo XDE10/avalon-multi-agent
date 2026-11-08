@@ -46,11 +46,13 @@ def play(base):
     steps=0
     while s["phase"]!="FINISHED":
         steps+=1
-        assert steps<220,("Deadlocked",s["phase"])
+        assert steps<600,("Deadlocked",s["phase"])
         phase=s["phase"]
         if phase=="DISCUSSION":
-            if s["leader"]==1 and not s["team"]:
+            if s["awaitingProposal"]:
                 s=action(base,"PROPOSE",team=",".join(map(str,range(1,s["teamSize"]+1))))
+            elif s["humanTurn"]:
+                s=action(base,"SAY",text="#2 你上轮为啥投反对？")
             elif s["speakingRemaining"]>0:
                 s=action(base,"NEXT_SPEAKER")
             else:
@@ -63,6 +65,10 @@ def play(base):
             assert len(s["votes"])==6
         elif phase=="QUEST":
             s=action(base,"MISSION",fail="false")
+        elif phase=="ASSASSINATE" and s["humanTurn"]:
+            s=action(base,"PASS")
+        elif phase=="ASSASSINATE" and s["speakingRemaining"]>0:
+            s=action(base,"NEXT_SPEAKER")
         elif phase=="ASSASSINATE" and role=="ASSASSIN":
             excluded=set(s.get("knownAllySeats",[]))
             target=next(x for x in range(2,7) if x not in excluded)

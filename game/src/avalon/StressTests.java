@@ -93,7 +93,7 @@ public final class StressTests {
             int steps=0;
             while(!"FINISHED".equals(g.phaseForTests())){
                 verifyState(g,n,steps);
-                check(++steps<250,"Deadlock in game "+n+" phase "+g.phaseForTests());
+                check(++steps<700,"Deadlock in game "+n+" phase "+g.phaseForTests());
                 Map<String,Object> s=g.state();
                 String phase=(String)s.get("phase");
                 phases.merge(phase,1,Integer::sum);
@@ -103,17 +103,15 @@ public final class StressTests {
                 check(!s.containsKey("reveal"),"Leaked reveal before terminal state");
                 switch(phase){
                     case "DISCUSSION" -> {
-                        if(r.nextInt(4)==0)act(g,"SAY",Map.of("text","第"+round+"轮，我要看看上一轮的证据。"));
-                        if((Integer)s.get("leader")==1){
+                        if(Boolean.TRUE.equals(s.get("awaitingProposal"))){
                             StringJoiner members=new StringJoiner(",");
                             for(int id:pick(r,(Integer)s.get("teamSize")))members.add(String.valueOf(id));
                             act(g,"PROPOSE",Map.of("team",members.toString()));
-                        }
-                        int remaining=(Integer)s.get("speakingRemaining");
-                        if(remaining>0){
-                            if(r.nextBoolean())act(g,"NEXT_SPEAKER");
-                            else act(g,"SKIP_DISCUSSION");
-                        } else act(g,"OPEN_VOTE");
+                        } else if(Boolean.TRUE.equals(s.get("humanTurn"))){
+                            if(r.nextBoolean())act(g,"SAY",Map.of("text","第"+round+"轮，#"+(2+r.nextInt(5))+"你上轮咋投的？"));
+                            else act(g,"PASS");
+                        } else if((Integer)s.get("speakingRemaining")>0) act(g,"NEXT_SPEAKER");
+                        else act(g,"OPEN_VOTE");
                     }
                     case "VOTE" -> {
                         // Less predictable than permanently voting yes, including fifth-attempt pressure.
@@ -131,7 +129,11 @@ public final class StressTests {
                     }
                     case "QUEST_REVEAL" -> {fulfilledRounds++;act(g,"CONTINUE");}
                     case "ASSASSINATE" -> {
-                        if("ASSASSIN".equals(self)){
+                        if(Boolean.TRUE.equals(s.get("humanTurn"))){
+                            if(r.nextBoolean())act(g,"SAY",Map.of("text","我觉得#"+(2+r.nextInt(5))+"像梅林。"));
+                            else act(g,"PASS");
+                        } else if((Integer)s.get("speakingRemaining")>0) act(g,"NEXT_SPEAKER");
+                        else if("ASSASSIN".equals(self)){
                             assassinHuman++;
                             int partner=-1;
                             for(var role:g.rolesForTests().entrySet())if(role.getValue().equals("MORGANA"))partner=role.getKey();

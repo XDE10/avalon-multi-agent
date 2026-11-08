@@ -39,10 +39,19 @@ public final class Game {
     private boolean approved=false;
     private int lastMissionFails=0;
     private int messageCount=0;
-    // Explicit, deterministic speaking order; one request = one new utterance.
+    // Tabletop speaking order; one request = one new utterance. Every seat, the human
+    // included, speaks once clockwise from the leader's left; the leader speaks last.
+    // Then players named by someone AFTER their own turn get one short reply each.
+    static final int MAX_REPLIES_PER_NOMINATION=3;
     private final ArrayList<Integer> speakingQueue=new ArrayList<>();
     private int speakingIndex=0;
     private int lastSpeaker=0;
+    private String speakingStage="MAIN";
+    private final Set<Integer> spokeThisNomination=new HashSet<>();
+    private final LinkedHashMap<Integer,String> replyTriggers=new LinkedHashMap<>();
+    // Public evil discussion before the assassination: Morgana then the assassin.
+    private final ArrayList<Integer> evilTalkQueue=new ArrayList<>();
+    private int evilTalkIndex=0;
     private final ArrayList<Map<String,Object>> voteHistory=new ArrayList<>();
     private final Map<Integer,Integer> replyCounts=new HashMap<>();
     private final Map<Integer,Integer> publicVoteStances=new HashMap<>();
@@ -111,7 +120,7 @@ public final class Game {
         if(s==null || s.isBlank())return;
         String text=SpeechGuard.sanitize(sid,s);
         if(text.isBlank())text=s.strip();
-        if(text.length()>160) text=text.substring(0,160);
+        if(text.length()>SpeechGuard.SPEECH_MAX) text=text.substring(0,SpeechGuard.SPEECH_MAX);
         messages.add(Map.of("seat",sid,"name",name(sid),"text",text,"id",++messageCount));
         ledger.claim(round,attempt,sid,text);
         publicVoteStances.put(sid,SpeechFactVerifier.statedVote(text));
@@ -119,13 +128,37 @@ public final class Game {
         if(!contradictions.isEmpty())AuditLog.record(Map.of("kind","public_fact_conflict","seat",sid,"round",round,"attempt",attempt,"details",contradictions));
         lastSpeaker=sid;
         notice("#"+sid+" "+name(sid)+"："+text);
+        if("DISCUSSION".equals(phase) && "MAIN".equals(speakingStage)){
+            spokeThisNomination.add(sid);
+            int named=calledOutSeat(text,sid);
+            // Only someone who already spoke needs a reply turn; others answer in their own turn.
+            if(named>0 && spokeThisNomination.contains(named) && !replyTriggers.containsKey(named))
+                replyTriggers.put(named,"#"+sid+" "+name(sid)+"："+text);
+        }
         syncEvidence();
+    }
+    private static final java.util.regex.Pattern CALL_OUT=java.util.regex.Pattern.compile(
+        "[？?]|吗|凭啥|为啥|为什么|咋|怎么|解释|说清楚|怀疑|可疑|不信|有问题|不对劲|对不上|坏人|是坏|踩");
+    /**
+     * The first seat named ("#n" or by name) in a speech that questions or accuses someone;
+     * 0 when the speech only lists names. Mirrors a table where the person called out answers.
+     */
+    static int calledOutSeat(String text,int speaker){
+        if(text==null || !CALL_OUT.matcher(text).find())return 0;
+        int best=0,bestAt=Integer.MAX_VALUE;
+        for(int id=1;id<=6;id++){
+            if(id==speaker)continue;
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("#"+id+"(?![0-9])|"+NAMES[id]).matcher(text);
+            if(m.find() && m.start()<bestAt){bestAt=m.start();best=id;}
+        }
+        return best;
     }
     private Map<String,Object> ok(){Map<String,Object> snapshot=state();publishedState=snapshot;return Map.of("ok",true,"state",snapshot);}
     private Map<String,Object> err(String message){Map<String,Object> snapshot=state();publishedState=snapshot;return Map.of("ok",false,"error",message,"state",snapshot);}
     private void reset() {
         sessionId++;
         roleBySeat.clear();bots.clear();ledger.clear();proposalRevisions=0;proposalFinalized=false;publicVoteStances.clear();consistencyWarnings.clear();timeline.clear();messages.clear();questResults.clear();voteHistory.clear();replyCounts.clear();speakingQueue.clear();speakingIndex=0;lastSpeaker=0;
+        speakingStage="MAIN";spokeThisNomination.clear();replyTriggers.clear();evilTalkQueue.clear();evilTalkIndex=0;
         shuffledCards=List.of();lastVotes=new LinkedHashMap<>();team=new ArrayList<>();
         leader=1+random.nextInt(6);round=1;attempt=1;success=failures=0;
         winner=ending="";approved=false;lastMissionFails=0;messageCount=0;
@@ -135,6 +168,7 @@ public final class Game {
         phase="DISCUSSION";
         team=new ArrayList<>();proposalFinalized=false;
         speakingQueue.clear(); replyCounts.clear(); publicVoteStances.clear(); speakingIndex=0;
+        speakingStage="MAIN"; spokeThisNomination.clear(); replyTriggers.clear();
         notice("第"+round+"轮 · 第"+attempt+"次提名。队长是"+seatText(leader)+"，须组建"+TEAM_SIZES[round-1]+"人队伍。");
         // An AI leader first reveals an INITIAL proposal so discussion has a real team to debate.
         // The leader can still reply on the last speaking turn; the proposal is not a secret.
@@ -145,22 +179,63 @@ public final class Game {
             ledger.proposal(round,attempt,leader,team,false);
             syncEvidence();
         }
-        // Stable clockwise turn order starts with the bot after the leader; humans may interject at any time.
-        for(int step=1;step<=6;step++){
-            int id=(leader-1+step)%6+1;
-            if(id!=HUMAN)speakingQueue.add(id);
+        else notice("请队长"+seatText(HUMAN)+"先公布初步名单，然后大家依次发言。");
+        // Clockwise from the leader's left; the leader (human or AI) speaks last.
+        for(int step=1;step<=6;step++)speakingQueue.add((leader-1+step)%6+1);
+    }
+    private boolean discussionDone(){return "DONE".equals(speakingStage);}
+    private int nextSpeakerSeat(){return speakingIndex<speakingQueue.size()?speakingQueue.get(speakingIndex):0;}
+    /** Advances past a finished turn; opens the reply round once the main round ends. */
+    private void advanceTurn(){
+        speakingIndex++;
+        if(speakingIndex<speakingQueue.size())return;
+        if("MAIN".equals(speakingStage) && !replyTriggers.isEmpty()){
+            speakingStage="REPLY";
+            ArrayList<Integer> repliers=new ArrayList<>(replyTriggers.keySet());
+            if(repliers.size()>MAX_REPLIES_PER_NOMINATION)repliers=new ArrayList<>(repliers.subList(0,MAX_REPLIES_PER_NOMINATION));
+            speakingQueue.clear();speakingQueue.addAll(repliers);speakingIndex=0;
+            ArrayList<String> who=new ArrayList<>();for(int id:repliers)who.add(seatText(id));
+            notice("回应环节："+String.join("、",who)+" 刚才被点名，各有一次回应机会。");
+            return;
         }
+        speakingStage="DONE";
     }
     private void finishDiscussion(){
         speakingIndex=speakingQueue.size();
-        // Team was announced at the START of discussion; no blind proposal here.
+        speakingStage="DONE";
     }
     private void nextSpeech(){
-        if(speakingIndex>=speakingQueue.size())return;
-        int id=speakingQueue.get(speakingIndex++);
+        int id=nextSpeakerSeat();
+        if(id==0||id==HUMAN)return;
+        BotAgent bot=bots.get(id);
         // This snapshot is taken AFTER the preceding speaker's utterance was recorded.
-        say(id,bots.get(id).speak(round,attempt,leader,team,new ArrayList<>(timeline)));
-        if(speakingIndex>=speakingQueue.size())finishDiscussion();
+        String text="REPLY".equals(speakingStage)
+            ?bot.speakReply(round,attempt,leader,team,new ArrayList<>(timeline),replyTriggers.getOrDefault(id,""))
+            :bot.speak(round,attempt,leader,team,new ArrayList<>(timeline));
+        say(id,text);
+        advanceTurn();
+    }
+    private void openEvilTalk(){
+        evilTalkQueue.clear();evilTalkIndex=0;
+        int morgana=seatWithRole("MORGANA"),assassin=seatWithRole("ASSASSIN");
+        evilTalkQueue.add(morgana);
+        // A human assassin simply decides after hearing Morgana; an AI assassin thinks aloud first.
+        if(assassin!=HUMAN)evilTalkQueue.add(assassin);
+        notice("正义完成三项任务。邪恶阵营亮明身份："+seatText(morgana)+"（莫甘娜）、"+seatText(assassin)
+            +"（刺客）。他们会先公开商量谁是梅林，正义玩家请保持沉默。");
+    }
+    private int nextEvilSpeaker(){return evilTalkIndex<evilTalkQueue.size()?evilTalkQueue.get(evilTalkIndex):0;}
+    private void nextEvilTalk(){
+        int id=nextEvilSpeaker();
+        if(id==0||id==HUMAN)return;
+        say(id,bots.get(id).assassinationTalk(assassinationCandidates(),new ArrayList<>(timeline)));
+        evilTalkIndex++;
+    }
+    private List<Integer> assassinationCandidates(){
+        ArrayList<Integer> candidates=new ArrayList<>(List.of(1,2,3,4,5,6));
+        candidates.remove(Integer.valueOf(seatWithRole("ASSASSIN")));
+        candidates.remove(Integer.valueOf(seatWithRole("MORGANA")));
+        return candidates;
     }
     private void finish(String faction,String why){
         winner=faction;ending=why;phase="FINISHED";
@@ -228,7 +303,7 @@ public final class Game {
         if(failures>=3){finish("EVIL","邪恶阵营令三项任务失败。");return;}
         if(success>=3){
             phase="ASSASSINATE";
-            notice("正义完成三项任务，但刺客仍有最后一次刺杀梅林的机会。");
+            openEvilTalk();
             return;
         }
         nextRound();
@@ -289,48 +364,58 @@ public final class Game {
                         }
                         case "QUEST_REVEAL" -> afterQuest();
                         case "ASSASSINATE" -> {
+                            if(nextEvilSpeaker()==HUMAN)yield err("轮到你和同伴商量了：说一句你的看法，或者选择不说");
+                            if(nextEvilSpeaker()!=0){nextEvilTalk();yield ok();}
                             if(roleBySeat.get(HUMAN).equals("ASSASSIN"))yield err("你是刺客，请选择目标");
                             int assassin=seatWithRole("ASSASSIN");
-                            int ally=seatWithRole("MORGANA");
-                            ArrayList<Integer> candidates=new ArrayList<>(List.of(1,2,3,4,5,6));
-                            candidates.remove(Integer.valueOf(assassin));candidates.remove(Integer.valueOf(ally));
-                            resolveAssassination(bots.get(assassin).assassinate(candidates,new ArrayList<>(timeline)));
+                            resolveAssassination(bots.get(assassin).assassinate(assassinationCandidates(),new ArrayList<>(timeline)));
                         }
                         default -> {yield err("当前阶段不能继续");}
                     }
                     yield ok();
                 }
                 case "NEXT_SPEAKER" -> {
-                    if(!phase.equals("DISCUSSION") || speakingIndex>=speakingQueue.size())yield err("当前没有等待发言的 AI");
+                    if(phase.equals("ASSASSINATE")){
+                        if(nextEvilSpeaker()==0)yield err("邪恶阵营已经商量完了");
+                        if(nextEvilSpeaker()==HUMAN)yield err("轮到你发言了");
+                        nextEvilTalk();yield ok();
+                    }
+                    if(!phase.equals("DISCUSSION") || discussionDone())yield err("当前没有等待发言的玩家");
+                    if(leader==HUMAN && team.isEmpty())yield err("请先公布初步名单");
+                    if(nextSpeakerSeat()==HUMAN)yield err("轮到你发言了：说一句，或者选择不说");
                     nextSpeech();
                     yield ok();
                 }
-                case "REPLY" -> {
-                    if(!phase.equals("DISCUSSION"))yield err("只能在讨论阶段点名回应");
-                    int target=parsePlayer(p.get("target"));
-                    if(target==HUMAN)yield err("请选择 AI 玩家回应");
-                    if(replyCounts.getOrDefault(target,0)>=3)yield err("该 AI 本轮已经回应三次，请给其他人发言机会");
-                    replyCounts.merge(target,1,Integer::sum);
-                    notice("请 #"+target+" "+name(target)+" 回应最新观点。");
-                    say(target,bots.get(target).speak(round,attempt,leader,team,new ArrayList<>(timeline)));
-                    yield ok();
-                }
-                case "SKIP_DISCUSSION" -> {
-                    if(!phase.equals("DISCUSSION"))yield err("当前不在讨论阶段");
-                    notice("主持：本轮自由发言结束，进入提名与投票环节。");
-                    finishDiscussion();
-                    yield ok();
-                }
+                case "REPLY", "SKIP_DISCUSSION" -> err("按桌游规则，每个人都会按顺序发言；被点名的人会在回应环节说话");
                 case "SAY" -> {
-                    if(!phase.equals("DISCUSSION"))yield err("仅讨论阶段可以发言");
                     String msg=p.getOrDefault("text","").strip();
-                    if(msg.isBlank()||msg.length()>160)yield err("发言字数必须在 1～160 之间");
+                    if(msg.isBlank()||msg.length()>SpeechGuard.SPEECH_MAX)yield err("发言字数必须在 1～"+SpeechGuard.SPEECH_MAX+" 之间");
+                    if(phase.equals("ASSASSINATE")){
+                        if(nextEvilSpeaker()!=HUMAN)yield err("现在不是你的发言时间");
+                        say(HUMAN,msg);evilTalkIndex++;yield ok();
+                    }
+                    if(!phase.equals("DISCUSSION"))yield err("仅讨论阶段可以发言");
+                    if(leader==HUMAN && team.isEmpty())yield err("请先公布初步名单");
+                    if(nextSpeakerSeat()!=HUMAN)yield err("还没轮到你，等前面的人说完");
                     say(HUMAN,msg);
-                    // The human's utterance enters public history immediately. The next bot reads it on their own turn.
+                    advanceTurn();
+                    yield ok();
+                }
+                case "PASS" -> {
+                    if(phase.equals("ASSASSINATE") && nextEvilSpeaker()==HUMAN){
+                        notice(seatText(HUMAN)+"没有发表意见。");evilTalkIndex++;yield ok();
+                    }
+                    if(!phase.equals("DISCUSSION") || nextSpeakerSeat()!=HUMAN || discussionDone())yield err("现在不是你的发言时间");
+                    if(leader==HUMAN && team.isEmpty())yield err("请先公布初步名单");
+                    if("MAIN".equals(speakingStage))spokeThisNomination.add(HUMAN);
+                    notice(seatText(HUMAN)+"这次选择不发言。");
+                    advanceTurn();
                     yield ok();
                 }
                 case "PROPOSE" -> {
                     if(!phase.equals("DISCUSSION")||leader!=HUMAN)yield err("仅当前真人队长可提名队伍");
+                    // Like an AI leader: announce first, revise only at the review after everyone has spoken.
+                    if(!team.isEmpty() && !discussionDone())yield err("大家还在发言，发言结束后可以复核修改名单");
                     List<Integer> nextTeam=parseTeam(p.get("team"));
                     boolean revised=!team.isEmpty()&&!team.equals(nextTeam);
                     team=nextTeam;
@@ -342,7 +427,7 @@ public final class Game {
                 }
                 case "OPEN_VOTE" -> {
                     if(!phase.equals("DISCUSSION")||team.size()!=TEAM_SIZES[round-1])yield err("请先完成组队提名");
-                    if(speakingIndex<speakingQueue.size())yield err("请先完成讨论或跳过剩余发言");
+                    if(!discussionDone())yield err("大家还没说完，等所有人发言后再进入公投");
                     if(leader!=HUMAN){
                         syncEvidence();
                         List<Integer> original=List.copyOf(team);
@@ -441,6 +526,7 @@ public final class Game {
                 }
                 case "ASSASSINATE" -> {
                     if(!phase.equals("ASSASSINATE")||!"ASSASSIN".equals(roleBySeat.get(HUMAN)))yield err("只有当前真人刺客可选择目标");
+                    if(nextEvilSpeaker()!=0)yield err("先听听莫甘娜的意见");
                     int target=parsePlayer(p.get("target"));
                     if(target==HUMAN || target==seatWithRole("MORGANA"))yield err("不能刺杀自己或同伙");
                     resolveAssassination(target);yield ok();
@@ -472,8 +558,16 @@ public final class Game {
         s.put("proposalRevisions",proposalRevisions);
         s.put("proposalFinalized",proposalFinalized);
         s.put("actionConsistencyWarnings",new ArrayList<>(consistencyWarnings));
-        s.put("speakingRemaining",phase.equals("DISCUSSION")?speakingQueue.size()-speakingIndex:0);
-        s.put("nextSpeaker",phase.equals("DISCUSSION")&&speakingIndex<speakingQueue.size()?speakingQueue.get(speakingIndex):0);
+        boolean talking=phase.equals("DISCUSSION") && !discussionDone();
+        boolean evilTalk=phase.equals("ASSASSINATE");
+        s.put("speakingRemaining",talking?speakingQueue.size()-speakingIndex:evilTalk?evilTalkQueue.size()-evilTalkIndex:0);
+        s.put("nextSpeaker",talking?nextSpeakerSeat():evilTalk?nextEvilSpeaker():0);
+        s.put("speakingStage",phase.equals("DISCUSSION")?speakingStage:evilTalk?"EVIL_TALK":"");
+        s.put("awaitingProposal",phase.equals("DISCUSSION") && leader==HUMAN && team.isEmpty());
+        s.put("humanTurn",(talking && nextSpeakerSeat()==HUMAN && !(leader==HUMAN && team.isEmpty()))
+            || (evilTalk && nextEvilSpeaker()==HUMAN));
+        if(talking && "REPLY".equals(speakingStage))s.put("replyTrigger",replyTriggers.getOrDefault(nextSpeakerSeat(),""));
+        s.put("speechMaxChars",SpeechGuard.SPEECH_MAX);
         s.put("lastSpeaker",lastSpeaker);
         s.put("messages",new ArrayList<>(messages));
         s.put("winner",winner);s.put("ending",ending);
@@ -495,12 +589,24 @@ public final class Game {
             // Seat numbers already described in privateIntel; lets a model-driven seat #1 reuse BotAgent.
             s.put("privateKnowledgeSeats",knowledge(HUMAN));
         }
-        if(phase.equals("ASSASSINATE")||phase.equals("FINISHED"))s.put("assassinSeat",seatWithRole("ASSASSIN"));
+        if(phase.equals("ASSASSINATE")||phase.equals("FINISHED")){
+            s.put("assassinSeat",seatWithRole("ASSASSIN"));
+            s.put("evilSeats",List.of(seatWithRole("MORGANA"),seatWithRole("ASSASSIN")));
+        }
         if("ASSASSIN".equals(roleBySeat.get(HUMAN)) && !phase.equals("LOBBY") && !phase.equals("DRAW"))s.put("knownAllySeats",knowledge(HUMAN));
         if(phase.equals("FINISHED")){
             ArrayList<Map<String,Object>> reveal=new ArrayList<>();
             for(int i=1;i<=6;i++)reveal.add(Map.of("seat",i,"name",name(i),"role",roleName(roleBySeat.get(i)),"faction",evil(roleBySeat.get(i))?"EVIL":"GOOD","card","/assets/role-cards/"+cardPath(roleBySeat.get(i))));
             s.put("reveal",reveal);
+            // Endgame review: each AI's private notes, revealed only after the game is over.
+            ArrayList<Map<String,Object>> notes=new ArrayList<>();
+            for(int i=2;i<=6;i++){
+                BotAgent bot=bots.get(i);
+                if(bot==null)continue;
+                notes.add(Map.of("seat",i,"name",name(i),"role",roleName(roleBySeat.get(i)),
+                    "notes",List.copyOf(bot.privateNotes)));
+            }
+            s.put("agentNotes",notes);
         }
         return s;
     }

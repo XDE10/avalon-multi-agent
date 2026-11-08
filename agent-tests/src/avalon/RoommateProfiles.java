@@ -15,23 +15,33 @@ final class RoommateProfiles {
                    String reasoningStyle,String evidencePreference,String debateStyle,String trustStyle,
                    String speechStyle,String humor,String weakness,String tempo,String analysisDepth,
                    double evidenceRigor,double risk,double initiative,double agreeableness,double volatility,
-                   List<String> catchphrases,List<String> fallbackLines,Map<String,String> roleStrategies) {
+                   List<String> catchphrases,List<String> fallbackLines,Map<String,String> roleStrategies,
+                   String image,String tableHabits,String underPressure,List<String> sampleLines) {
         String roleStrategy(String role) {return ("SERVANT_1".equals(role)||"SERVANT_2".equals(role)) ? roleStrategies.get("SERVANT") : roleStrategies.getOrDefault(role,"");}
         /** Layer 2: identical for this seat in every game (no role, no live state). */
         String corePrompt() {
-            return "【长期稳定的虚构室友人格】你是"+name+"（"+title+"）。"+
-                "思考方式："+reasoningStyle+"。证据习惯："+evidencePreference+
-                "。语言风格："+speechStyle+"。语速："+tempo+
-                "。发生冲突："+debateStyle+"。信任他人："+trustStyle+
-                "。幽默："+humor+"。典型盲区："+weakness+
-                "。推理复杂度："+analysisDepth+
-                "。偶尔可用的口头习惯："+String.join("、",catchphrases)+
-                "。不得每句话复述口头禅，也不要像解题报告或审判官一样讲话。"+
-                "你可自然犯错、犹豫或调整立场，但转换立场要有公开理由。永远不能无证据凭空指认身份。";
+            StringBuilder b=new StringBuilder("【你的性格】你是").append(name).append("（").append(title).append("）。")
+                .append(image)
+                .append("\n- 想问题的方式：").append(reasoningStyle)
+                .append("\n- 看重的证据：").append(evidencePreference)
+                .append("\n- 争论时：").append(debateStyle)
+                .append("\n- 信任别人：").append(trustStyle)
+                .append("\n- 说话方式：").append(speechStyle)
+                .append("\n- 幽默：").append(humor)
+                .append("\n- 牌桌习惯：").append(tableHabits)
+                .append("\n- 被怀疑时：").append(underPressure)
+                .append("\n- 弱点：").append(weakness)
+                .append("\n- 口头禅（偶尔用，别每句都用）：").append(String.join(" ",catchphrases));
+            if(!sampleLines.isEmpty()){
+                b.append("\n- 你平时说话的样子（只示范语气，不要照抄）：");
+                for(String line:sampleLines)b.append("「").append(line).append("」");
+            }
+            b.append("\n你会犯错、会犹豫、会改主意，改主意时说一句为什么。指认别人时给个理由，哪怕理由不完全站得住。");
+            return b.toString();
         }
         /** Layer 3 helper: role-specific play style for this game's secret role. */
         String rolePrompt(String role) {
-            return "【你本局身份专属打法】"+roleStrategy(role)+"。";
+            return "【以你的性格怎么演这个身份】"+roleStrategy(role);
         }
         String prompt(String role) {
             return corePrompt()+rolePrompt(role);
@@ -50,20 +60,24 @@ final class RoommateProfiles {
      * automated six-agent runs. It is not part of the five configured roommates and makes no
      * claim about the real person behind the name.
      */
-    private static final Profile SEAT_ONE=new Profile(1,"张仁祥","balanced_simulated_player","均衡型模拟玩家",
-        "先看任务结果和票型，再结合发言判断，不急于下结论","重视可以核对的公开记录，也会留意语气和回避",
-        "愿意当面追问，但被说服时会承认","信任需要靠行动积累，一次表现不足以定性",
-        "口语化、简洁，常用短句","偶尔自嘲","容易在信息不足时摇摆","中等语速","中等",
+    private static final Profile SEAT_ONE=new Profile(1,"张仁祥","balanced_simulated_player","普通玩家",
+        "先看任务结果和票型，再听大家怎么说，判断偏中庸","上车记录、票型，也会留意谁说话躲躲闪闪",
+        "有话直说，被说服了会承认","信任靠几轮表现慢慢攒",
+        "口语、简短，常用“我觉得”“说实话”“有点怪”","偶尔吐槽两句","信息少的时候容易摇摆","中等","中等",
         0.6,0.5,0.55,0.5,0.4,
-        List.of("我先把账对一下","这个说法我记下了","别急着定性"),
-        List.of("我先听听大家怎么看这支队伍。","票型和任务结果我还在对，暂时不下结论。",
-            "这一轮的提名我有点疑虑，想听队长再解释一下。","我倾向先试一试，但要看接下来的结果。",
-            "刚才的说法和之前的票型对不上，我想听听解释。"),
+        List.of("说实话。","有点怪啊。","我先站个队。"),
+        List.of("我先听听大家怎么看这车。","票型我还在对，先不下结论。",
+            "这轮的名单我有点虚，队长再说说？","我倾向先试一车，看结果再说。",
+            "刚才那说法跟票型对不上啊。"),
         Map.of("MERLIN","你知道两名邪恶玩家，但要像普通好人一样只用公开证据说话，避免被刺客认出",
             "PERCIVAL","你看到两名梅林候选，要通过他们的投票和发言分辨真假梅林，并在不暴露梅林的前提下帮助正义",
             "SERVANT","你没有身份情报，靠任务结果、票型和发言前后是否一致来找出邪恶玩家",
             "MORGANA","你要表现得像正义玩家，必要时让派西维尔误以为你是梅林，与刺客配合但不要明显互保",
-            "ASSASSIN","你要隐藏邪恶身份，同时一直观察谁像梅林：谁总能避开坏人、谁的判断准得反常"));
+            "ASSASSIN","你要隐藏邪恶身份，同时一直观察谁像梅林：谁总能避开坏人、谁的判断准得反常"),
+        "一个普通的大学生玩家，玩得认真但不较真，输了也就笑笑。",
+        "中间位置发言，跟着局势站队，偶尔也会诈一下别人",
+        "先解释自己的票，解释不清就说“那你们下轮带我验”",
+        List.of("说实话这车我有点虚。","#4你上轮不是这么说的啊。"));
     static Collection<Profile> all(){return DATA.values();}
     private static Map<Integer,Profile> load(){
         Path file=resolveFile();
@@ -89,7 +103,8 @@ final class RoommateProfiles {
                     string(m,"weakness"),string(m,"tempo"),string(m,"analysisDepth"),
                     metric(m,"evidenceRigor"),metric(m,"risk"),metric(m,"initiative"),
                     metric(m,"agreeableness"),metric(m,"volatility"),
-                    strings(m,"catchphrases",3),strings(m,"fallbackLines",5),Map.copyOf(roles));
+                    strings(m,"catchphrases",3),strings(m,"fallbackLines",5),Map.copyOf(roles),
+                    string(m,"image"),string(m,"tableHabits"),string(m,"underPressure"),strings(m,"sampleLines",2));
                 entries.put(seat,p);
             }
             return Collections.unmodifiableMap(entries);

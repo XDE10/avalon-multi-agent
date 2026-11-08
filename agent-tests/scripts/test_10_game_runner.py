@@ -89,7 +89,7 @@ try:
             assert seats[2]==seats[6]=='deepseek-v4.1-flash',seats
             assert any(e['model']=='gpt-6-luna' and e['seat']==1 for e in calls),number
             assert any(e.get('kind')=='game_start' and e.get('seat_1_mode')=='model' for e in rows),number
-            # Seat #1 is a regular agent: one discussion speech per nomination, like every seat.
+            # Seat #1 is a regular agent: one turn per nomination plus at most one reply, like every seat.
             per_attempt={}
             for e in rows:
                 if e.get('kind')!='game_action': continue
@@ -97,7 +97,7 @@ try:
                     key=(e.get('round'),e.get('attempt'),m.get('seat'))
                     per_attempt[key]=per_attempt.get(key,0)+1
             assert any(seat==1 for (_,_,seat) in per_attempt),number
-            assert all(n==1 for n in per_attempt.values()),('a seat spoke more than once in one nomination',number,
-                {k:v for k,v in per_attempt.items() if v!=1})
+            assert all(n<=2 for n in per_attempt.values()),('a seat spoke more than turn+reply in one nomination',number,
+                {k:v for k,v in per_attempt.items() if v>2})
         print(f'PASS: 10 six-agent mock-API games completed (two DeepSeek), {stats["games_all_mock_success"]} had no fallbacks; zero falsely classified as real live games')
 finally:srv.shutdown()
