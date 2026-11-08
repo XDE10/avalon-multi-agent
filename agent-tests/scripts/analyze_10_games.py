@@ -10,6 +10,7 @@ RATES={
  'gpt-5.4-nano':(.20,1.25),
  'deepseek-v4.1-flash':(.30,1.20),
  'glm-5.3-flash':(.15,.50),
+ 'glm-5.3':(1.40,4.40),
  'qwen3.8-flash':(.15,.47),
  'minimax-m3':(.30,1.20),
  'claude-haiku-5-5':(.10,.50),
