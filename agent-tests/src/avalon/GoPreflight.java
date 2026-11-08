@@ -69,7 +69,7 @@ public final class GoPreflight {
             String primary=candidates.get(0);
             for(String candidate:candidates) {
                 if(seat==4 && isFreeModel(candidate)) {
-                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid mimo-v2.6-flash.%n",candidate);
+                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid glm-5.3.%n",candidate);
                     break;
                 }
                 if(!candidate.equals(primary) && !isFreeModel(candidate) && !paidFallbackAllowed()) {
