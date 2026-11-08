@@ -126,8 +126,8 @@ final class SpeechGuard {
         text = text.replaceAll("(?i)\\btrue\\b", "赞成").replaceAll("(?i)\\bfalse\\b", "反对");
         text = text.replaceAll("\\[([1-6]),\\s*([1-6])\\]", "#$1、#$2");
 
-        if (text.length() > SPEECH_MAX - 2) {
-            text = truncateAtBoundary(text, SPEECH_MAX - 2);
+        if (text.length() > SPEECH_MAX) {
+            text = truncateAtBoundary(text, SPEECH_MAX);
         }
 
         if (text.length() >= 22 && DANGLING_SUFFIX.matcher(text).matches()) {

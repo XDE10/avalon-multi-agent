@@ -117,3 +117,8 @@ button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allow
 .dialogue.event-entry{border-left:2px solid #81613d;padding-left:10px;background:#251c1425}
 .dialogue.event-entry b{color:#9d8b77}
 .dialogue-panel.expanded .log-filters{flex-shrink:0}
+
+/* Auto-advance toggle under the turn controls */
+.auto-advance{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:6px;font-size:11px;color:#a8957d;cursor:pointer}.auto-advance input{accent-color:#bb905b;margin:0}
+/* Recent-speech list scrolls to the newest entry; fade the top edge so older lines read as "scroll up". */
+.dialogue-panel:not(.expanded) .dialogue-list{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26px);mask-image:linear-gradient(to bottom,transparent 0,#000 26px)}

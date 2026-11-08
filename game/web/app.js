@@ -20,6 +20,8 @@ let currentPhaseKey="", speechDraft="", speechFoldOpen=false, pickListOpen=false
 let pendingSpeakerId=0, speechCueSeat=0, speechCueTimer=null, questChoice=null, assassinTarget=0;
 
 let reasonDraft='';
+// Like a real table: AI turns flow on their own and stop when it is your turn.
+let autoAdvance=(()=>{try{return localStorage.getItem('avalon.autoAdvance')!=='0';}catch{return true;}})();
 let state=null,busy=false,selected=new Set(),toastId=null,activeModal='',lastModalPhase='',fullLog=false,autoSpeaking=false,voteChoice=null,logFilter="ALL";
 function node(tag,props={},children=[]){
   const e=document.createElement(tag);
@@ -51,7 +53,7 @@ function humanCanPick(){
 function speechMax(){return Number(state?.speechMaxChars||70);}
 function getPlayer(id){return state?.players?.find(p=>p.seat===id)||{name:`${id}号`,seat:id};}
 async function reload(){
-  try{let r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('服务器未响应');state=await r.json();render();}
+  try{let r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('服务器未响应');state=await r.json();render();maybeAutoPlay();}
   catch(err){notice('无法连接 Java 游戏服务：'+err.message);}
 }
 async function action(type,data={}){
@@ -88,12 +90,30 @@ async function action(type,data={}){
     if(type==='SAY'||type==='PASS'){speechDraft='';speechFoldOpen=false;}
     if(type==='OPEN_VOTE')reasonDraft='';
     render();
+    if(type!=='NEXT_SPEAKER')maybeAutoPlay();
     return true;
   } catch(err){notice('请求失败：'+err.message);return false;}
   finally{busy=false;pendingSpeakerId=0;renderActorState();renderButtonsEnabled();}
 }
+function aiTurnPending(){
+  return ['DISCUSSION','ASSASSINATE'].includes(state?.phase)&&Number(state.speakingRemaining)>0
+    &&!state.humanTurn&&!state.awaitingProposal;
+}
+function maybeAutoPlay(){
+  if(!autoAdvance||autoSpeaking||!aiTurnPending())return;
+  setTimeout(()=>{if(!busy&&!autoSpeaking&&aiTurnPending())startAutoPlay();},700);
+}
+function setAutoAdvance(on){
+  autoAdvance=on;try{localStorage.setItem('avalon.autoAdvance',on?'1':'0');}catch{}
+  if(!on)autoSpeaking=false;
+  render();if(on)maybeAutoPlay();
+}
 async function playSequentially(){
   if(autoSpeaking){autoSpeaking=false;render();return;}
+  await startAutoPlay();
+}
+async function startAutoPlay(){
+  if(autoSpeaking)return;
   autoSpeaking=true;render();
   while(autoSpeaking && ['DISCUSSION','ASSASSINATE'].includes(state?.phase) && Number(state.speakingRemaining)>0 && !state.humanTurn){
     if(!(await action('NEXT_SPEAKER')))break;
@@ -312,12 +332,13 @@ function renderAction(){
       return;
     }
     panel.append(heading(stage==='REPLY'?'回应环节':stage==='DONE'?(humanLeader?'队长复核':'讨论结束'):'依次发言'));
-    if(state.team.length)panel.append(node('div',{class:'proposal-line',text:`${getPlayer(state.leader).name} 提名 · ${state.team.map(s=>getPlayer(s).name).join('、')}`}));
+    const stageName=stage==='REPLY'?'回应环节':stage==='DONE'?(humanLeader?'队长复核':'讨论结束'):'依次发言';
+    if(state.team.length)panel.append(node('div',{class:'proposal-line',text:`${stageName} · ${getPlayer(state.leader).name} 提名 · ${state.team.map(s=>getPlayer(s).name).join('、')}`}));
     if(state.humanTurn){
       panel.append(node('div',{class:'turn-progress'},[node('span',{class:'turn-pulse'}),
         node('div',{class:'turn-text',text:stage==='REPLY'?'你被点名了，可以回应一句':'轮到你发言了'})]));
       if(stage==='REPLY'&&state.replyTrigger)panel.append(node('div',{class:'notice',text:state.replyTrigger}));
-      appendSpeechForm(panel,stage==='REPLY'?'回应一句…':'说说你的看法、跳个身份，或者点名问一个人');
+      appendSpeechForm(panel,stage==='REPLY'?'回应一句':'说看法、跳身份或点名问人');
     }else if(remaining>0){
       const who=getPlayer(state.nextSpeaker);
       panel.append(node('div',{class:'turn-progress'},[
@@ -328,7 +349,7 @@ function renderAction(){
       appendButton(debateActions,`请 ${who.name} 发言`,()=>{autoSpeaking=false;action('NEXT_SPEAKER');},{class:'primary'});
       appendButton(debateActions,autoSpeaking?'暂停':'连续发言',()=>playSequentially(),{class:'subtle'});
       panel.append(debateActions);
-      panel.append(para('轮到你时会自动停下。被人点名质疑的玩家，会在这一圈结束后获得一次回应机会。','vote-help'));
+      appendAutoToggle(panel);
     }else if(humanLeader){
       panel.append(node('div',{class:'discussion-complete',text:'大家都说完了。你可以维持名单，或者修改后再进入公投。'}));
       appendTeamPicker(panel);
@@ -398,7 +419,7 @@ function renderAction(){
       const row=node('div',{class:'debate-controls'});
       appendButton(row,`听 ${who.name} 怎么说`,()=>{autoSpeaking=false;action('NEXT_SPEAKER');},{class:'primary'});
       appendButton(row,autoSpeaking?'暂停':'连续播放',()=>playSequentially(),{class:'subtle'});
-      panel.append(row);
+      panel.append(row);appendAutoToggle(panel);
     }else if(state.selfRole==='ASSASSIN'){
       panel.append(heading('刺客 · 指认梅林'));
       panel.append(para('点击圆桌姓名锁定目标，确认后无法撤回。'));
@@ -419,6 +440,13 @@ function renderAction(){
     panel.append(para(state.ending));
     appendButton(panel,'再开一局',()=>action('START'),{class:'primary block'});
   }
+}
+function appendAutoToggle(panel){
+  const label=node('label',{class:'auto-advance'});
+  const box=node('input');box.type='checkbox';box.checked=autoAdvance;
+  box.addEventListener('change',()=>setAutoAdvance(box.checked));
+  label.append(box,node('span',{text:'自动轮流发言（轮到你时停下）'}));
+  panel.append(label);
 }
 function appendSpeechForm(panel,placeholder){
   const form=node('form',{class:'speak-form'});
@@ -535,7 +563,8 @@ function renderLog(){
       root.append(block);
     }
   } else {
-    const entries=(state.messages||[]).slice(-1);
+    // Recent speeches stay scrollable (newest at the bottom) so auto-played turns are not missed.
+    const entries=(state.messages||[]).slice(-6);
     if(!entries.length){root.append(para('火光摇曳，圆桌议事尚未开始。','empty'));return;}
     for(const entry of entries){
       const block=node('div',{class:'dialogue'+(entry.seat===1?' mine':'')});
