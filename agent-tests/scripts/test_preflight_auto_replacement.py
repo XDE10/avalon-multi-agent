@@ -87,9 +87,9 @@ try:
         assert len(mapping)==6 and len(set(mapping.values()))==5,mapping
         assert mapping['AVALON_SEAT_2_MODEL']==mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
         assert mapping['AVALON_SEAT_1_MODEL']=='gpt-5.4-nano',mapping
-        assert mapping['AVALON_SEAT_4_MODEL']=='mimo-v2.6-flash',mapping
+        assert mapping['AVALON_SEAT_4_MODEL']=='glm-5.3',mapping
         assert mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
-        assert 'gpt-6-luna' in seen and 'mimo-v2.6-flash' in seen and 'gpt-5.4-nano' in seen,seen
+        assert 'gpt-6-luna' in seen and 'glm-5.3' in seen and 'gpt-5.4-nano' in seen,seen
         assert 'mimo-v2.6-flash-free' not in seen and 'beam-free' not in seen,seen
         # Crucial: the separate JVM (real runner) receives the chosen models.
         env.update(mapping);env['AVALON_REAL_GAMES']='1'
@@ -100,7 +100,7 @@ try:
         rows=[e for e in events if e.get('kind')=='model_call' and e.get('game')==1]
         actual={e['seat']:e['model'] for e in rows}
         assert len(actual)==6 and len(set(actual.values()))==5,actual
-        assert actual[1]=='gpt-5.4-nano' and actual[4]=='mimo-v2.6-flash' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
+        assert actual[1]=='gpt-5.4-nano' and actual[4]=='glm-5.3' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
         # Without explicit opt-in, a paid backup must never be called.
         seen.clear()
         env_no_paid=dict(env)
@@ -115,8 +115,8 @@ try:
         assert probe_no_paid.returncode==0,(probe_no_paid.stdout,probe_no_paid.stderr)
         no_paid_mapping=dict(line.strip().split('=',1) for line in Path(env_no_paid['AVALON_EFFECTIVE_MODELS_FILE']).read_text().splitlines())
         assert no_paid_mapping['AVALON_SEAT_1_MODEL']=='beam-free',no_paid_mapping
-        assert no_paid_mapping['AVALON_SEAT_4_MODEL']=='mimo-v2.6-flash',no_paid_mapping
-        assert 'gpt-5.4-nano' not in seen and 'mimo-v2.6-flash' in seen,seen
+        assert no_paid_mapping['AVALON_SEAT_4_MODEL']=='glm-5.3',no_paid_mapping
+        assert 'gpt-5.4-nano' not in seen and 'glm-5.3' in seen,seen
         assert 'mimo-v2.6-flash-free' not in seen,seen
         print('PASS: paid fallback candidates remain opt-in; seat 4 paid primary is always allowed')
         print('PASS: seat 4 never downgrades to free MiMo/Beam; verified assignments reach the separate game JVM')
