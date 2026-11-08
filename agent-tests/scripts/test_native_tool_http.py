@@ -9,7 +9,7 @@ import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = [("gpt-6-luna", "responses"), ("glm-5.3-flash", "chat"),
-          ("minimax-m3", "messages")]
+          ("glm-5.3", "chat"), ("minimax-m3", "messages")]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
