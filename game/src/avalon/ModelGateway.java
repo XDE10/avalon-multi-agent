@@ -53,6 +53,7 @@ final class ModelGateway {
             case "gpt-6-luna","claude-haiku-5-5" -> new double[]{0.10,0.50};
             case "deepseek-v4.1-flash","minimax-m3" -> new double[]{0.30,1.20};
             case "glm-5.3-flash" -> new double[]{0.15,0.50};
+            case "glm-5.3" -> new double[]{1.40,4.40};
             case "mimo-v2.6-flash" -> new double[]{0.14,0.28};
             case "mimo-v2.6-flash-free","beam-free" -> new double[]{0.0,0.0};
             default -> null;
@@ -151,7 +152,7 @@ final class ModelGateway {
             case 1 -> "gpt-6-luna";
             case 2 -> "deepseek-v4.1-flash";
             case 3 -> "glm-5.3-flash";
-            case 4 -> "mimo-v2.6-flash";
+            case 4 -> "glm-5.3";
             case 5 -> "minimax-m3";
             case 6 -> "deepseek-v4.1-flash";
             default -> throw new IllegalArgumentException("Only seats 1..6 are supported");
