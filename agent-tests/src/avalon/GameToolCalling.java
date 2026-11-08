@@ -51,12 +51,12 @@ final class GameToolCalling {
                     "items",ordered("type","integer","minimum",1,"maximum",6),
                     "minItems",2,"maxItems",4,"uniqueItems",true));
                 required.add("team");
-                if(REVIEW.equals(name))properties.put("reason",Map.of("type","string","description","简短公开理由"));
+                if(REVIEW.equals(name))properties.put("reason",ordered("type","string","description","简短公开理由"));
             }
-            case VOTE -> {properties.put("approve",Map.of("type","boolean"));required.add("approve");}
-            case QUEST -> {properties.put("fail",Map.of("type","boolean"));required.add("fail");}
+            case VOTE -> {properties.put("approve",ordered("type","boolean"));required.add("approve");}
+            case QUEST -> {properties.put("fail",ordered("type","boolean"));required.add("fail");}
             case ASSASSINATE -> {
-                properties.put("target",Map.of("type","integer","minimum",1,"maximum",6));required.add("target");
+                properties.put("target",ordered("type","integer","minimum",1,"maximum",6));required.add("target");
             }
             default -> throw new IllegalArgumentException("Unsupported tool");
         }
