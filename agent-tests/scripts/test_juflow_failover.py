@@ -13,9 +13,14 @@ RUNTIME = ROOT / "runtime"
 RUNTIME.mkdir(parents=True, exist_ok=True)
 state = {"scenario": "", "primary": 0, "juflow": 0}
 
+def forced_tool_name(body):
+    """Name of the single tool the request forces; all five tools are always listed."""
+    choice = body.get("tool_choice") or {}
+    return choice.get("name") or choice.get("function", {}).get("name")
+
+
 def tool_payload(path, body, team):
-    tool = body["tools"][0]
-    name = tool.get("name") or tool.get("function", {}).get("name")
+    name = forced_tool_name(body)
     arguments = {"team": team}
     if name == "review_team":
         arguments["reason"] = "依据公开讨论复核。"

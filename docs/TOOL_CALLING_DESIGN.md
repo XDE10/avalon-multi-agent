@@ -12,7 +12,7 @@ Game phase / seat authority
        |
    ModelGateway.completeToolValid(toolName, original validator)
        |
-   GameToolCalling.attach (exactly one allowed tool + JSON Schema + forced tool choice)
+   GameToolCalling.attach (fixed five-tool registry + JSON Schema + forced tool_choice of one)
        |
    OpenCode Go (OpenAI Responses / Chat Completions / Anthropic Messages)
        |
@@ -37,6 +37,10 @@ This is **one action tool call per decision**. Read-only public evidence is alre
 | `submit_quest` | `{"fail":false}` | Authorized quest participant; good always succeeds |
 | `assassinate` | `{"target":3}` | Current assassin in assassination stage |
 
+Every action request lists all five tools in this fixed order, so the serialized tool block is byte-identical across phases. `tool_choice` forces the single tool permitted for the current action, and the extractor rejects any other name.
+
+`propose_team`, `review_team`, `cast_vote` and `submit_quest` also accept an optional `private_note` string (≤240 chars). It is the agent's own scratchpad: never shown publicly, and fed back only into that agent's later prompts so it keeps a consistent position. `review_team.reason` is shown publicly in the timeline as the leader's explanation.
+
 The generic parser enforces shape and member ranges. The original `BotAgent`, `SeatOneModel` and `Game` validators further restrict team size, unique seats, eligible assassin targets, phase, and role knowledge. Unknown fields and wrong tool names are rejected. Multiple calls in one response are never executed. A malformed attempt is rejected and can be retried inside the existing monotonic deadline. The executor never executes a model tool call immediately; it returns a validated value to the scheduled game phase.
 
 ## Provider mapping
@@ -47,11 +51,39 @@ The generic parser enforces shape and member ranges. The original `BotAgent`, `S
 
 No raw chain-of-thought or secret role tables are requested as a tool response.
 
+## Prompt layout and prompt caching
+
+Requests are ordered from most to least stable so provider prefix caches keep matching:
+
+| Layer | Content | Changes |
+| --- | --- | --- |
+| L1 | `AvalonRules.STABLE_PREFIX`: rules, roles, flow, information boundaries, speech and action format (~1,900 chars) | never |
+| L2 | seat and persona (`RoommateProfiles.corePrompt`) | never for a seat |
+| L3 | secret role, lawful private intel, role play style | once per game |
+| L4 | public transcript, append-only, ended by `【公开对局记录·结束】` | grows at the end only |
+| L5 | Java fact ledger, current situation, own recent speech, own private notes, task | every request |
+
+- L1–L3 form the system prompt. It is identical for a seat's speech and every action in one game; nothing turn-specific goes there.
+- Chat Completions sends one system message. Responses uses `instructions`. Anthropic Messages sends L1 and L2+L3 as two system blocks and L4 as a separate user block, each with an `ephemeral` cache breakpoint (`AVALON_ANTHROPIC_CACHE_CONTROL=0` disables them).
+- `x-opencode-session` is stable per seat for the whole process, so one seat's requests route consistently across games.
+- Request JSON fields are inserted in a fixed order (model, tools, system, messages, limits).
+- After a timeout, a retry drops only the oldest transcript lines; L5 is kept verbatim.
+
+## Agent reasoning
+
+Java does not hand the models suspicion scores, trust lists or "Merlin-likeness" numbers. Each agent gets the full public record plus its own lawful knowledge and reasons for itself. `AgentBeliefState` still exists, but only drives the offline rule-bot fallback.
+
+## Output budgets
+
+Reasoning models (DeepSeek, GLM-5.3 non-flash) spend completion tokens on hidden reasoning first. In the ten-game run, a 640-token cap ended many calls with `finish_reason=length` and no tool call. Now:
+
+- Tool calls on these models get at least `AVALON_REASONING_MIN_OUTPUT_TOKENS` (default 2048); speech gets 3/4 of that. Other OpenCode Go models get at least 768 tokens for tool calls.
+- `length` / `max_tokens` / Responses `incomplete` produce outcome `output_truncated`. The gateway retries on the **same** provider with double the budget (cap 8192). This outcome does not open the DeepSeek→Juflow circuit, because it is a request-size problem, not a provider outage.
+- The shared DeepSeek circuit closes again after `AVALON_PROVIDER_CIRCUIT_COOLDOWN_SECONDS` (default 180).
+
 ## Rollout and fallback
 
-`AVALON_NATIVE_TOOL_CALLING=auto` (default) enables native protocols only for an official `opencode.ai` Go endpoint. Local mock gateways continue using the original JSON adapter unless forced. Set `AVALON_NATIVE_TOOL_CALLING=1` to force native mode against local test servers, or `=0` to disable it and use the existing structured JSON protocol. Non-Go providers can opt in explicitly.
-
-If the provider explicitly rejects native-tool payloads with HTTP 400, the gateway may make **one bounded protocol fallback** to the prior JSON mode. It still requires the original per-action validators; the audit marks `native_tool_request` on each physical attempt and `native_to_legacy_protocol_fallback` for the logical decision. HTTP 401/403 are never retried or downgraded. Model errors and quota rules retain the R12.1 deadline / retry / cost usage accounting.
+Actions are native-tool only. There is no plain-text JSON fallback, and `AVALON_NATIVE_TOOL_CALLING=0` no longer disables native calls. A failed tool call is retried inside the action deadline; seats #2/#6 may move to the Juflow DeepSeek route; on the Anthropic route a protocol failure may switch to Chat Completions. If all of that fails, the agent's rule-bot fallback acts and the audit records `agent_fallback`. HTTP 401/403 are never retried.
 
 ## Offline tests
 

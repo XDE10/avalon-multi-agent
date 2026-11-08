@@ -17,7 +17,8 @@ final class RoommateProfiles {
                    double evidenceRigor,double risk,double initiative,double agreeableness,double volatility,
                    List<String> catchphrases,List<String> fallbackLines,Map<String,String> roleStrategies) {
         String roleStrategy(String role) {return ("SERVANT_1".equals(role)||"SERVANT_2".equals(role)) ? roleStrategies.get("SERVANT") : roleStrategies.getOrDefault(role,"");}
-        String prompt(String role) {
+        /** Layer 2: identical for this seat in every game (no role, no live state). */
+        String corePrompt() {
             return "【长期稳定的虚构室友人格】你是"+name+"（"+title+"）。"+
                 "思考方式："+reasoningStyle+"。证据习惯："+evidencePreference+
                 "。语言风格："+speechStyle+"。语速："+tempo+
@@ -26,17 +27,43 @@ final class RoommateProfiles {
                 "。推理复杂度："+analysisDepth+
                 "。偶尔可用的口头习惯："+String.join("、",catchphrases)+
                 "。不得每句话复述口头禅，也不要像解题报告或审判官一样讲话。"+
-                "【你本局身份专属打法】"+roleStrategy(role)+
-                "。你可自然犯错、犹豫或调整立场，但转换立场要有公开理由。永远不能无证据凭空指认身份。";
+                "你可自然犯错、犹豫或调整立场，但转换立场要有公开理由。永远不能无证据凭空指认身份。";
+        }
+        /** Layer 3 helper: role-specific play style for this game's secret role. */
+        String rolePrompt(String role) {
+            return "【你本局身份专属打法】"+roleStrategy(role)+"。";
+        }
+        String prompt(String role) {
+            return corePrompt()+rolePrompt(role);
         }
     }
     private static final Map<Integer,Profile> DATA=load();
     private RoommateProfiles(){}
     static Profile get(int seat) {
+        if(seat==1)return SEAT_ONE;
         Profile p=DATA.get(seat);
-        if(p==null)throw new IllegalArgumentException("AI 席位必须为 2..6："+seat);
+        if(p==null)throw new IllegalArgumentException("AI 席位必须为 1..6："+seat);
         return p;
     }
+    /**
+     * Neutral profile used only when seat #1 (normally the human) is driven by a model in
+     * automated six-agent runs. It is not part of the five configured roommates and makes no
+     * claim about the real person behind the name.
+     */
+    private static final Profile SEAT_ONE=new Profile(1,"张仁祥","balanced_simulated_player","均衡型模拟玩家",
+        "先看任务结果和票型，再结合发言判断，不急于下结论","重视可以核对的公开记录，也会留意语气和回避",
+        "愿意当面追问，但被说服时会承认","信任需要靠行动积累，一次表现不足以定性",
+        "口语化、简洁，常用短句","偶尔自嘲","容易在信息不足时摇摆","中等语速","中等",
+        0.6,0.5,0.55,0.5,0.4,
+        List.of("我先把账对一下","这个说法我记下了","别急着定性"),
+        List.of("我先听听大家怎么看这支队伍。","票型和任务结果我还在对，暂时不下结论。",
+            "这一轮的提名我有点疑虑，想听队长再解释一下。","我倾向先试一试，但要看接下来的结果。",
+            "刚才的说法和之前的票型对不上，我想听听解释。"),
+        Map.of("MERLIN","你知道两名邪恶玩家，但要像普通好人一样只用公开证据说话，避免被刺客认出",
+            "PERCIVAL","你看到两名梅林候选，要通过他们的投票和发言分辨真假梅林，并在不暴露梅林的前提下帮助正义",
+            "SERVANT","你没有身份情报，靠任务结果、票型和发言前后是否一致来找出邪恶玩家",
+            "MORGANA","你要表现得像正义玩家，必要时让派西维尔误以为你是梅林，与刺客配合但不要明显互保",
+            "ASSASSIN","你要隐藏邪恶身份，同时一直观察谁像梅林：谁总能避开坏人、谁的判断准得反常"));
     static Collection<Profile> all(){return DATA.values();}
     private static Map<Integer,Profile> load(){
         Path file=resolveFile();

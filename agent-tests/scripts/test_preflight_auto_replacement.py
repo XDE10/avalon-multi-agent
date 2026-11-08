@@ -27,8 +27,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             status=200
             if 'tools' in req:
-                tool=req['tools'][0]
-                name=tool.get('name') or tool.get('function',{}).get('name')
+                choice=req.get('tool_choice') or {}
+                name=choice.get('name') or choice.get('function',{}).get('name')
                 size_match=re.search(r'恰好\s*(\d+)\s*位',prompt)
                 size=int(size_match.group(1)) if size_match else 2
                 pool_match=re.search(r'必须从这些席位\s*\[([0-9, ]+)\]',prompt)

@@ -22,9 +22,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         # Every action request must be a forced native tool call. A plain-text
         # response is never accepted as a compatibility fallback.
-        assert "tools" in request and len(request["tools"]) == 1, request
+        # The fixed five-tool registry is always sent in the same order (prompt-cache
+        # friendly); tool_choice alone forces the single permitted tool.
+        assert "tools" in request and len(request["tools"]) == 5, request
         assert "tool_choice" in request, request
-        tool = request["tools"][0]
+        names = [t.get("name") or t.get("function", {}).get("name") for t in request["tools"]]
+        assert names == ["propose_team", "review_team", "cast_vote", "submit_quest", "assassinate"], names
+        tool = request["tools"][names.index("cast_vote")]
         choice = request["tool_choice"]
         if family == "responses":
             assert tool["type"] == "function" and tool["name"] == "cast_vote"
