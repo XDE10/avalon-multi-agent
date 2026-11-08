@@ -35,13 +35,20 @@ final class GameToolCalling {
         if(constraint!=null && !constraint.isBlank())prompt.append(" 额外约束：").append(constraint.trim());
         return prompt.toString();
     }
+    private static LinkedHashMap<String,Object> ordered(Object... entries) {
+        if(entries.length%2!=0)throw new IllegalArgumentException("Key/value pairs required");
+        LinkedHashMap<String,Object> result=new LinkedHashMap<>();
+        for(int i=0;i<entries.length;i+=2)result.put((String)entries[i],entries[i+1]);
+        return result;
+    }
     private static Map<String,Object> parameters(String name) {
         if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
         LinkedHashMap<String,Object> properties=new LinkedHashMap<>();
         ArrayList<String> required=new ArrayList<>();
         switch(name) {
             case PROPOSE,REVIEW -> {
-                properties.put("team",Map.of("type","array","items",Map.of("type","integer","minimum",1,"maximum",6),
+                properties.put("team",ordered("type","array",
+                    "items",ordered("type","integer","minimum",1,"maximum",6),
                     "minItems",2,"maxItems",4,"uniqueItems",true));
                 required.add("team");
                 if(REVIEW.equals(name))properties.put("reason",Map.of("type","string","description","简短公开理由"));
@@ -53,9 +60,8 @@ final class GameToolCalling {
             }
             default -> throw new IllegalArgumentException("Unsupported tool");
         }
-        LinkedHashMap<String,Object> schema=new LinkedHashMap<>();
-        schema.put("type","object");schema.put("properties",properties);
-        schema.put("required",required);schema.put("additionalProperties",false);
+        LinkedHashMap<String,Object> schema=ordered("type","object","properties",properties,
+            "required",required,"additionalProperties",false);
         return schema;
     }
     private static String description(String name) {
@@ -72,17 +78,17 @@ final class GameToolCalling {
         Map<String,Object> schema=parameters(name);
         String desc=description(name);
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES) {
-            request.put("tools",List.of(Map.of("type","function","name",name,
+            request.put("tools",List.of(ordered("type","function","name",name,
                 "description",desc,"parameters",schema,"strict",false)));
-            request.put("tool_choice",Map.of("type","function","name",name));
+            request.put("tool_choice",ordered("type","function","name",name));
             request.put("parallel_tool_calls",false);
         } else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES) {
-            request.put("tools",List.of(Map.of("name",name,"description",desc,"input_schema",schema)));
-            request.put("tool_choice",Map.of("type","tool","name",name,"disable_parallel_tool_use",true));
+            request.put("tools",List.of(ordered("name",name,"description",desc,"input_schema",schema)));
+            request.put("tool_choice",ordered("type","tool","name",name,"disable_parallel_tool_use",true));
         } else {
-            request.put("tools",List.of(Map.of("type","function",
-                "function",Map.of("name",name,"description",desc,"parameters",schema))));
-            request.put("tool_choice",Map.of("type","function","function",Map.of("name",name)));
+            request.put("tools",List.of(ordered("type","function",
+                "function",ordered("name",name,"description",desc,"parameters",schema))));
+            request.put("tool_choice",ordered("type","function","function",ordered("name",name)));
             request.put("parallel_tool_calls",false);
         }
     }
