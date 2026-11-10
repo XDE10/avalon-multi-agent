@@ -12,8 +12,19 @@ final class GameToolCalling {
     static final String PROPOSE="propose_team", REVIEW="review_team", VOTE="cast_vote",
         QUEST="submit_quest", ASSASSINATE="assassinate";
 
+    /** Fixed registry order. Every action request sends all five definitions in exactly this
+     * order so the serialized tool block is byte-identical across phases (prompt-cache friendly);
+     * tool_choice alone decides which single tool the model may call. */
+    static final List<String> REGISTRY=List.of(PROPOSE,REVIEW,VOTE,QUEST,ASSASSINATE);
+    /** Optional, never-public scratchpad the agent writes for its own future turns. */
+    static final String NOTE="private_note";
+    static final int NOTE_MAX_CHARS=240;
+
     static boolean supported(String name) {
-        return Set.of(PROPOSE,REVIEW,VOTE,QUEST,ASSASSINATE).contains(name);
+        return REGISTRY.contains(name);
+    }
+    private static boolean acceptsNote(String name){
+        return PROPOSE.equals(name)||REVIEW.equals(name)||VOTE.equals(name)||QUEST.equals(name);
     }
     static String nameForAction(String action) {
         return switch(action) {
@@ -27,7 +38,8 @@ final class GameToolCalling {
     }
     static String actionDirective(String name) {
         if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
-        return "本次行动必须通过请求中提供的唯一原生工具“"+name+"”提交。只调用该工具一次；不要用普通文本代替工具调用，也不要在普通文本中输出行动参数。";
+        return "本次行动必须通过原生工具“"+name+"”提交（请求中虽列出全部五个游戏工具，但本次只允许调用这一个）。只调用该工具一次；不要用普通文本代替工具调用，也不要在普通文本中输出行动参数。"
+            +(acceptsNote(name)?"可选参数 "+NOTE+"：用一两句话写给未来的自己，记录你目前对其他玩家的判断、依据和待验证的疑点；它不会公开。":"");
     }
     static String retryDirective(String name,String constraint) {
         if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
@@ -60,6 +72,8 @@ final class GameToolCalling {
             }
             default -> throw new IllegalArgumentException("Unsupported tool");
         }
+        if(acceptsNote(name))properties.put(NOTE,ordered("type","string","maxLength",NOTE_MAX_CHARS,
+            "description","可选。写给自己下一回合看的私人推理笔记，不会公开。"));
         LinkedHashMap<String,Object> schema=ordered("type","object","properties",properties,
             "required",required,"additionalProperties",false);
         return schema;
@@ -74,23 +88,45 @@ final class GameToolCalling {
             default -> throw new IllegalArgumentException("Unsupported tool");
         };
     }
+    /** The complete, fixed-order tool block for one API family. */
+    static List<Map<String,Object>> registry(ModelGateway.ApiFamily family,boolean anthropicCacheBreakpoint) {
+        ArrayList<Map<String,Object>> tools=new ArrayList<>();
+        for(String tool:REGISTRY){
+            Map<String,Object> schema=parameters(tool);
+            String desc=description(tool);
+            if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES)
+                tools.add(ordered("type","function","name",tool,"description",desc,"parameters",schema,"strict",false));
+            else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)
+                tools.add(ordered("name",tool,"description",desc,"input_schema",schema));
+            else
+                tools.add(ordered("type","function","function",ordered("name",tool,"description",desc,"parameters",schema)));
+        }
+        if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES && anthropicCacheBreakpoint)
+            tools.get(tools.size()-1).put("cache_control",ordered("type","ephemeral"));
+        return List.copyOf(tools);
+    }
     static void attach(Map<String,Object> request,ModelGateway.ApiFamily family,String name) {
-        Map<String,Object> schema=parameters(name);
-        String desc=description(name);
+        attach(request,family,name,false);
+    }
+    static void attach(Map<String,Object> request,ModelGateway.ApiFamily family,String name,boolean anthropicCacheBreakpoint) {
+        if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
+        request.put("tools",registry(family,anthropicCacheBreakpoint));
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES) {
-            request.put("tools",List.of(ordered("type","function","name",name,
-                "description",desc,"parameters",schema,"strict",false)));
             request.put("tool_choice",ordered("type","function","name",name));
             request.put("parallel_tool_calls",false);
         } else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES) {
-            request.put("tools",List.of(ordered("name",name,"description",desc,"input_schema",schema)));
             request.put("tool_choice",ordered("type","tool","name",name,"disable_parallel_tool_use",true));
         } else {
-            request.put("tools",List.of(ordered("type","function",
-                "function",ordered("name",name,"description",desc,"parameters",schema))));
             request.put("tool_choice",ordered("type","function","function",ordered("name",name)));
             request.put("parallel_tool_calls",false);
         }
+    }
+
+    /** Agent-authored private note, flattened and bounded; empty when absent. */
+    static String note(Map<?,?> args) {
+        if(args==null || !(args.get(NOTE) instanceof String raw))return "";
+        String text=raw.replaceAll("[\\p{Cntrl}]+"," ").replaceAll("\\s{2,}"," ").strip();
+        return text.length()>NOTE_MAX_CHARS?text.substring(0,NOTE_MAX_CHARS):text;
     }
 
     record Result(String json,String error) {
@@ -154,14 +190,15 @@ final class GameToolCalling {
     static boolean validArguments(String name,Map<?,?> args) {
         if(!supported(name))return false;
         Set<String> keys= switch(name) {
-            case PROPOSE -> Set.of("team");
-            case REVIEW -> Set.of("team","reason");
-            case VOTE -> Set.of("approve");
-            case QUEST -> Set.of("fail");
+            case PROPOSE -> Set.of("team",NOTE);
+            case REVIEW -> Set.of("team","reason",NOTE);
+            case VOTE -> Set.of("approve",NOTE);
+            case QUEST -> Set.of("fail",NOTE);
             case ASSASSINATE -> Set.of("target");
             default -> Set.of();
         };
         for(Object key:args.keySet())if(!(key instanceof String s)||!keys.contains(s))return false;
+        if(args.containsKey(NOTE) && !(args.get(NOTE) instanceof String))return false;
         if(PROPOSE.equals(name)||REVIEW.equals(name)) {
             if(!(args.get("team") instanceof List<?> team) || team.size()<2 || team.size()>4)return false;
             HashSet<Integer> seats=new HashSet<>();

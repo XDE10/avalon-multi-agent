@@ -26,6 +26,18 @@ final class PublicEvidenceLedger {
         add("PLAYER_CLAIM",Map.of("round",round,"attempt",attempt,"speaker",speaker,"text",text,"authoritative",false));
     }
     void outcome(String winner,String reason){add("GAME_OVER",Map.of("winner",winner,"reason",reason));}
+    /** Rebuilds a read-only copy from the public snapshot exposed in Game.state(). */
+    static PublicEvidenceLedger fromSnapshot(Object snapshot){
+        PublicEvidenceLedger copy=new PublicEvidenceLedger();
+        if(!(snapshot instanceof List<?> rows))return copy;
+        for(Object row:rows){
+            if(!(row instanceof Map<?,?> m) || !(m.get("kind") instanceof String kind))continue;
+            LinkedHashMap<String,Object> facts=new LinkedHashMap<>();
+            for(var e:m.entrySet())if(e.getKey() instanceof String k && !"id".equals(k) && !"kind".equals(k))facts.put(k,e.getValue());
+            copy.add(kind,facts);
+        }
+        return copy;
+    }
     List<Map<String,Object>> snapshot(){
         ArrayList<Map<String,Object>> copy=new ArrayList<>();
         for(var e:events)copy.add(new LinkedHashMap<>(e));

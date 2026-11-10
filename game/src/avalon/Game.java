@@ -140,7 +140,7 @@ public final class Game {
         // The leader can still reply on the last speaking turn; the proposal is not a secret.
         if(leader!=HUMAN){
             syncEvidence();
-            team=bots.get(leader).propose(TEAM_SIZES[round-1],round,List.of(1,2,3,4,5,6),new ArrayList<>(timeline));
+            team=bots.get(leader).propose(TEAM_SIZES[round-1],round,attempt,List.of(1,2,3,4,5,6),new ArrayList<>(timeline));
             notice("队长"+seatText(leader)+"提出初步队伍："+teamText(team)+"。请围绕名单讨论。");
             ledger.proposal(round,attempt,leader,team,false);
             syncEvidence();
@@ -346,20 +346,28 @@ public final class Game {
                     if(leader!=HUMAN){
                         syncEvidence();
                         List<Integer> original=List.copyOf(team);
-                        List<Integer> candidate=bots.get(leader).reviewProposal(TEAM_SIZES[round-1],round,attempt,original,new ArrayList<>(timeline));
+                        BotAgent.ReviewResult review=bots.get(leader).reviewProposal(TEAM_SIZES[round-1],round,attempt,original,new ArrayList<>(timeline));
+                        // Same members in a different order is not a revision.
+                        List<Integer> candidate=new HashSet<>(review.team()).equals(new HashSet<>(original))?original:review.team();
+                        String because=review.reason().isBlank()?"":"理由："+review.reason();
                         if(!candidate.equals(original)){
                             team=new ArrayList<>(candidate);
                             proposalRevisions++;
                             ledger.proposal(round,attempt,leader,team,true);
-                            notice("队长"+seatText(leader)+"听取讨论后修订队伍："+teamText(team)+"。");
-                            AuditLog.record(Map.of("kind","team_review","round",round,"attempt",attempt,"leader",leader,"changed",true,"from",original,"to",List.copyOf(team)));
+                            notice("队长"+seatText(leader)+"听取讨论后修订队伍："+teamText(team)+"。"+because);
                         }else{
                             ledger.confirmed(round,attempt,leader,team);
-                            notice("队长"+seatText(leader)+"听取讨论后决定维持提名。");
-                            AuditLog.record(Map.of("kind","team_review","round",round,"attempt",attempt,"leader",leader,"changed",false,"from",original,"to",List.copyOf(team)));
+                            notice("队长"+seatText(leader)+"听取讨论后决定维持提名。"+because);
                         }
+                        AuditLog.record(Map.of("kind","team_review","round",round,"attempt",attempt,"leader",leader,
+                            "changed",!candidate.equals(original),"from",original,"to",List.copyOf(team),
+                            "reason_given",!review.reason().isBlank()));
                     }else{
+                        // A human leader may optionally state a public reason when opening the vote.
+                        String reason=SpeechGuard.sanitize(HUMAN,p.getOrDefault("reason",""));
                         ledger.confirmed(round,attempt,leader,team);
+                        if(!reason.isBlank() && SpeechGuard.isCompleteAndValid(reason))
+                            notice("队长"+seatText(HUMAN)+"确认名单："+teamText(team)+"。理由："+reason);
                     }
                     proposalFinalized=true;
                     syncEvidence();
@@ -484,6 +492,8 @@ public final class Game {
             s.put("selfFaction",evil(role)?"EVIL":"GOOD");
             s.put("selfCard","/assets/role-cards/"+cardPath(role));
             s.put("privateIntel",intel(HUMAN));
+            // Seat numbers already described in privateIntel; lets a model-driven seat #1 reuse BotAgent.
+            s.put("privateKnowledgeSeats",knowledge(HUMAN));
         }
         if(phase.equals("ASSASSINATE")||phase.equals("FINISHED"))s.put("assassinSeat",seatWithRole("ASSASSIN"));
         if("ASSASSIN".equals(roleBySeat.get(HUMAN)) && !phase.equals("LOBBY") && !phase.equals("DRAW"))s.put("knownAllySeats",knowledge(HUMAN));

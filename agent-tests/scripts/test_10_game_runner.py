@@ -16,9 +16,11 @@ class Mock(BaseHTTPRequestHandler):
             assert self.headers.get('x-opencode-session','').startswith('ses_')
             assert self.headers.get('User-Agent')=='avalon-singleplayer/1.0'
             prompt=req['input'] if self.path.endswith('/responses') else req['messages'][-1]['content']
+            if isinstance(prompt,list):  # Anthropic content blocks with cache breakpoints
+                prompt=''.join(block.get('text','') for block in prompt)
             if 'tools' in req:
-                tool=req['tools'][0]
-                name=tool.get('name') or tool.get('function',{}).get('name')
+                choice=req.get('tool_choice') or {}
+                name=choice.get('name') or choice.get('function',{}).get('name')
                 if name in ('propose_team','review_team'):
                     match=re.search(r'恰好\s*(\d+)\s*位',prompt)
                     size=int(match.group(1)) if match else 2
@@ -87,15 +89,15 @@ try:
             assert seats[2]==seats[6]=='deepseek-v4.1-flash',seats
             assert any(e['model']=='gpt-6-luna' and e['seat']==1 for e in calls),number
             assert any(e.get('kind')=='game_start' and e.get('seat_1_mode')=='model' for e in rows),number
-            earlier_ai_speech=0
-            first_seat1_speech=False
+            # Seat #1 is a regular agent: one discussion speech per nomination, like every seat.
+            per_attempt={}
             for e in rows:
                 if e.get('kind')!='game_action': continue
                 for m in e.get('new_messages',[]):
-                    if m.get('seat')!=1:earlier_ai_speech+=1
-                    elif not first_seat1_speech:
-                        assert earlier_ai_speech>=2,('seat one spoke before other agents',number)
-                        first_seat1_speech=True
-            assert first_seat1_speech,number
+                    key=(e.get('round'),e.get('attempt'),m.get('seat'))
+                    per_attempt[key]=per_attempt.get(key,0)+1
+            assert any(seat==1 for (_,_,seat) in per_attempt),number
+            assert all(n==1 for n in per_attempt.values()),('a seat spoke more than once in one nomination',number,
+                {k:v for k,v in per_attempt.items() if v!=1})
         print(f'PASS: 10 six-agent mock-API games completed (two DeepSeek), {stats["games_all_mock_success"]} had no fallbacks; zero falsely classified as real live games')
 finally:srv.shutdown()

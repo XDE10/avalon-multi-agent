@@ -45,8 +45,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             status = 200
             if "tools" in request:
-                tool = request["tools"][0]
-                name = tool.get("name") or tool.get("function", {}).get("name")
+                choice = request.get("tool_choice") or {}
+                name = choice.get("name") or choice.get("function", {}).get("name")
                 args = {"team": [1, 2]}
                 if name == "review_team":
                     args["reason"] = "依据公开讨论复核。"

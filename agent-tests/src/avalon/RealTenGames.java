@@ -78,56 +78,70 @@ public final class RealTenGames {
             long started=System.nanoTime();
             int seq=0;
             int seatOneInterjections=0;
-            int maxSeatOneInterjections=Math.min(2,Math.max(1,Integer.parseInt(System.getenv().getOrDefault("AVALON_SEAT1_SPEECHES_PER_ATTEMPT","2"))));
+            boolean seatOneReviewed=false;
             String previousAttempt="";
             try{
                 s=run(engine,s,"START",Map.of(),g,++seq);
                 s=run(engine,s,"DRAW",Map.of("slot",String.valueOf((g-1)%6)),g,++seq);
                 s=run(engine,s,"CONTINUE",Map.of(),g,++seq);
                 String humanRole=role(s);
+                if(modelSeatOne)seatOne.bind(s);
                 AuditLog.record(Map.of("kind","game_start","human_role",humanRole,"simulated_human",true,
-                    "seat_1_mode",modelSeatOne?"model":"script","seat_1_model",modelSeatOne?seatOne.gateway.model:"none"));
+                    "seat_1_mode",modelSeatOne?"model":"script","seat_1_model",modelSeatOne?seatOne.model():"none"));
                 while(!"FINISHED".equals(s.get("phase")) && seq<maxSteps){
                     String phase=String.valueOf(s.get("phase"));
                     String turn=s.get("round")+"/"+s.get("attempt");
-                    if(!turn.equals(previousAttempt)){seatOneInterjections=0;previousAttempt=turn;}
+                    if(!turn.equals(previousAttempt)){seatOneInterjections=0;seatOneReviewed=false;previousAttempt=turn;}
                     if(phase.equals("DISCUSSION")){
                         if(((Number)s.get("leader")).intValue()==1 && ((List<?>)s.get("team")).isEmpty()){
                             String fallbackTeam=makeTeam(s);
-                            String selection=modelSeatOne?seatOne.propose(s,fallbackTeam):fallbackTeam;
+                            String selection=modelSeatOne?seatOne.propose(s):fallbackTeam;
                             s=run(engine,s,"PROPOSE",Map.of("team",selection),g,++seq);continue;
                         }
-                        // Let at least two AI players speak before the first seat-1 turn.
-                        // A second interjection comes after four AI voices; each model then
-                        // reads an actual conversation, not an empty initial proposal.
+                        // Seat #1 speaks exactly once per nomination, at its clockwise position after
+                        // the leader, like every other seat (an AI leader speaks last; so does #1
+                        // when it leads). The engine's queue holds the five other seats in order.
                         int remaining=((Number)s.get("speakingRemaining")).intValue();
-                        boolean seatOneTurn=(seatOneInterjections==0 && remaining<=3)
-                            || (seatOneInterjections==1 && maxSeatOneInterjections==2 && remaining<=1);
+                        int leaderSeat=((Number)s.get("leader")).intValue();
+                        int aheadOfSeatOne=leaderSeat==1?5:(6-leaderSeat)%6;
+                        int spoken=5-remaining;
+                        boolean seatOneTurn=seatOneInterjections==0 && spoken>=aheadOfSeatOne;
                         if(seatOneTurn){
-                            String fallbackLine=HUMAN_UTTERANCES[(seq+g+seatOneInterjections)%HUMAN_UTTERANCES.length];
-                            String line=modelSeatOne?seatOne.speak(s,fallbackLine):fallbackLine;
+                            String fallbackLine=HUMAN_UTTERANCES[(seq+g)%HUMAN_UTTERANCES.length];
+                            String line=modelSeatOne?seatOne.speak(s):fallbackLine;
                             s=run(engine,s,"SAY",Map.of("text",line),g,++seq);
                             seatOneInterjections++;continue;
                         }
                         if(((Number)s.get("speakingRemaining")).intValue()>0){
                             s=run(engine,s,"NEXT_SPEAKER",Map.of(),g,++seq);continue;
                         }
+                        if(modelSeatOne && leaderSeat==1 && !seatOneReviewed){
+                            // Same post-discussion review an AI leader performs before the ballot.
+                            seatOneReviewed=true;
+                            BotAgent.ReviewResult review=seatOne.review(s);
+                            String revised=String.join(",",review.team().stream().map(String::valueOf).toList());
+                            if(!new HashSet<Object>(review.team()).equals(new HashSet<Object>((List<?>)s.get("team")))){
+                                s=run(engine,s,"PROPOSE",Map.of("team",revised),g,++seq);
+                            }
+                            s=run(engine,s,"OPEN_VOTE",review.reason().isBlank()?Map.of():Map.of("reason",review.reason()),g,++seq);
+                            continue;
+                        }
                         s=run(engine,s,"OPEN_VOTE",Map.of(),g,++seq);continue;
                     }
                     if(phase.equals("VOTE")){
                         @SuppressWarnings("unchecked") List<Integer> team=(List<Integer>)s.get("team");
                         boolean fallbackApprove=((Number)s.get("attempt")).intValue()==5 || HUMAN_RANDOM.nextDouble() <(team.contains(1)?0.79:0.63);
-                        boolean agree=modelSeatOne?seatOne.vote(s,fallbackApprove):fallbackApprove;
+                        boolean agree=modelSeatOne?seatOne.vote(s):fallbackApprove;
                         s=run(engine,s,"VOTE",Map.of("approve",String.valueOf(agree)),g,++seq);continue;
                     }
                     if(phase.equals("QUEST")){
                         boolean fallbackFail=(humanRole.equals("MORGANA")||humanRole.equals("ASSASSIN")) && HUMAN_RANDOM.nextDouble()<0.72;
-                        boolean fail=modelSeatOne?seatOne.mission(s,fallbackFail):fallbackFail;
+                        boolean fail=modelSeatOne?seatOne.mission(s):fallbackFail;
                         s=run(engine,s,"MISSION",Map.of("fail",String.valueOf(fail)),g,++seq);continue;
                     }
                     if(phase.equals("ASSASSINATE") && humanRole.equals("ASSASSIN")){
                         String fallbackTarget=chooseAssassination(s);
-                        String target=modelSeatOne?seatOne.assassinate(s,fallbackTarget):fallbackTarget;
+                        String target=modelSeatOne?seatOne.assassinate(s):fallbackTarget;
                         s=run(engine,s,"ASSASSINATE",Map.of("target",target),g,++seq);continue;
                     }
                     if(List.of("INTEL","VOTE_REVEAL","QUEST_REVEAL","ASSASSINATE").contains(phase)){
