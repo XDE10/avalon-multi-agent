@@ -694,3 +694,411 @@ body[data-phase="QUEST"] .action-panel .btn.primary{max-width:300px;margin:0 aut
  .app::after{content:'';display:block;flex:1;min-height:30px;pointer-events:none;background:radial-gradient(ellipse at 50% 0%,#25190f 0%,#0b0907 70%);}
 }
 .identity-mini.fly-targeting #mini-role-card{opacity:0;}
+
+/* ==========================================================================
+   Milestone 3: Round Table Classical Parchment Speech Bubble (.table-speech-bubble)
+   ========================================================================== */
+
+/* Speech bubble floating layer */
+.speech-bubble-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+
+/* Classical parchment container & typography */
+.table-speech-bubble {
+  position: absolute;
+  z-index: 25;
+  width: clamp(180px, 20vw, 280px);
+  min-height: 44px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+
+  /* Candlelit parchment gradient with gold border & subtle glow */
+  background: linear-gradient(155deg, rgba(30, 22, 16, 0.95) 0%, rgba(16, 11, 8, 0.98) 100%);
+  border: 1px solid rgba(218, 177, 114, 0.75);
+  border-radius: 11px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.85),
+              0 0 16px rgba(224, 180, 108, 0.20),
+              inset 0 1px 1px rgba(245, 218, 168, 0.22);
+  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+
+  /* Classical Chinese typography */
+  font-family: 'Noto Serif SC', 'STSong', 'SimSun', 'Georgia', serif;
+  font-size: clamp(12px, 0.95vw, 14.5px);
+  line-height: 1.55;
+  color: #f7ebd7;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  word-break: break-word;
+  overflow-wrap: break-word;
+  white-space: normal;
+
+  /* Smooth entrance & exit */
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -8px) scale(0.96);
+  transition: opacity 0.22s ease-out, transform 0.22s cubic-bezier(0.2, 1, 0.35, 1);
+}
+
+/* Visible state */
+.table-speech-bubble.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0) scale(1);
+}
+
+/* Fade-out state */
+.table-speech-bubble.fade-out {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -6px) scale(0.96);
+  transition: opacity 0.25s ease-in, transform 0.25s ease-in;
+}
+
+/* Clickable during typing for fast-forward */
+.table-speech-bubble.typing {
+  cursor: pointer;
+}
+.table-speech-bubble.typing:hover {
+  border-color: rgba(245, 218, 168, 0.95);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.9),
+              0 0 24px rgba(235, 195, 120, 0.38),
+              inset 0 1px 2px rgba(255, 230, 185, 0.35);
+}
+
+/* Feather quill typewriter caret */
+.typewriter-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  background: #f1cf8e;
+  margin-left: 2px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  box-shadow: 0 0 6px #e6ba6e;
+  animation: avalon-caret-blink 0.75s infinite ease-in-out;
+}
+@keyframes avalon-caret-blink {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 1; }
+}
+
+/* 45-degree diamond arrow tail */
+.table-speech-bubble::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #140e0a;
+  transform: rotate(45deg);
+  border-right: 1px solid rgba(218, 177, 114, 0.75);
+  border-bottom: 1px solid rgba(218, 177, 114, 0.75);
+  bottom: -6px;
+  left: 50%;
+  margin-left: -5px;
+  pointer-events: none;
+}
+
+/* Seat specific positioning & tails */
+
+/* Seat 0 (System narration / Presiding) */
+.table-speech-bubble.seat-0,
+.table-speech-bubble[data-seat="0"] {
+  left: 50%;
+  top: 14%;
+  transform: translate(-50%, -8px) scale(0.96);
+}
+.table-speech-bubble.seat-0.visible,
+.table-speech-bubble[data-seat="0"].visible {
+  transform: translate(-50%, 0) scale(1);
+}
+.table-speech-bubble.seat-0.fade-out,
+.table-speech-bubble[data-seat="0"].fade-out {
+  transform: translate(-50%, -6px) scale(0.96);
+}
+.table-speech-bubble.seat-0::after,
+.table-speech-bubble[data-seat="0"]::after {
+  bottom: -6px;
+  left: 50%;
+}
+
+/* Seat 1 (Human player, first person) */
+#self-speech-bubble,
+.table-speech-bubble.seat-1,
+.table-speech-bubble[data-seat="1"] {
+  left: 50%;
+  bottom: clamp(17%, 18vw, 23%);
+  width: clamp(210px, 23vw, 320px);
+  transform: translate(-50%, 8px) scale(0.96);
+}
+#self-speech-bubble.visible,
+.table-speech-bubble.seat-1.visible,
+.table-speech-bubble[data-seat="1"].visible {
+  transform: translate(-50%, 0) scale(1);
+}
+#self-speech-bubble.fade-out,
+.table-speech-bubble.seat-1.fade-out,
+.table-speech-bubble[data-seat="1"].fade-out {
+  transform: translate(-50%, 6px) scale(0.96);
+}
+#self-speech-bubble::after,
+.table-speech-bubble.seat-1::after,
+.table-speech-bubble[data-seat="1"]::after {
+  bottom: -6px;
+  left: 50%;
+}
+
+/* Seat 2 (Left background: 34%, 63.9%) */
+.table-speech-bubble.seat-2,
+.table-speech-bubble[data-seat="2"] {
+  left: 34%;
+  top: calc(63.9% - 14px);
+  transform: translate(-50%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-2.visible,
+.table-speech-bubble[data-seat="2"].visible {
+  transform: translate(-50%, -100%) scale(1);
+}
+.table-speech-bubble.seat-2.fade-out,
+.table-speech-bubble[data-seat="2"].fade-out {
+  transform: translate(-50%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-2::after,
+.table-speech-bubble[data-seat="2"]::after {
+  bottom: -6px;
+  left: 50%;
+}
+
+/* Seat 3 (Center background: 50%, 63.2%) */
+.table-speech-bubble.seat-3,
+.table-speech-bubble[data-seat="3"] {
+  left: 50%;
+  top: calc(63.2% - 14px);
+  transform: translate(-50%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-3.visible,
+.table-speech-bubble[data-seat="3"].visible {
+  transform: translate(-50%, -100%) scale(1);
+}
+.table-speech-bubble.seat-3.fade-out,
+.table-speech-bubble[data-seat="3"].fade-out {
+  transform: translate(-50%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-3::after,
+.table-speech-bubble[data-seat="3"]::after {
+  bottom: -6px;
+  left: 50%;
+}
+
+/* Seat 4 (Right background: 68%, 63.5%) */
+.table-speech-bubble.seat-4,
+.table-speech-bubble[data-seat="4"] {
+  left: 68%;
+  top: calc(63.5% - 14px);
+  transform: translate(-50%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-4.visible,
+.table-speech-bubble[data-seat="4"].visible {
+  transform: translate(-50%, -100%) scale(1);
+}
+.table-speech-bubble.seat-4.fade-out,
+.table-speech-bubble[data-seat="4"].fade-out {
+  transform: translate(-50%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-4::after,
+.table-speech-bubble[data-seat="4"]::after {
+  bottom: -6px;
+  left: 50%;
+}
+
+/* Seat 5 (Far-left foreground: 10.5%, 68%) - boundary offset */
+.table-speech-bubble.seat-5,
+.table-speech-bubble[data-seat="5"] {
+  left: 10.5%;
+  top: calc(68% - 14px);
+  transform: translate(-22%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-5.visible,
+.table-speech-bubble[data-seat="5"].visible {
+  transform: translate(-22%, -100%) scale(1);
+}
+.table-speech-bubble.seat-5.fade-out,
+.table-speech-bubble[data-seat="5"].fade-out {
+  transform: translate(-22%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-5::after,
+.table-speech-bubble[data-seat="5"]::after {
+  bottom: -6px;
+  left: 24%;
+}
+
+/* Seat 6 (Far-right foreground: 90.3%, 68%) - boundary offset */
+.table-speech-bubble.seat-6,
+.table-speech-bubble[data-seat="6"] {
+  left: 90.3%;
+  top: calc(68% - 14px);
+  transform: translate(-78%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-6.visible,
+.table-speech-bubble[data-seat="6"].visible {
+  transform: translate(-78%, -100%) scale(1);
+}
+.table-speech-bubble.seat-6.fade-out,
+.table-speech-bubble[data-seat="6"].fade-out {
+  transform: translate(-78%, calc(-100% - 6px)) scale(0.96);
+}
+.table-speech-bubble.seat-6::after,
+.table-speech-bubble[data-seat="6"]::after {
+  bottom: -6px;
+  left: 76%;
+}
+
+/* Seat speaking aura pulse */
+@keyframes avalon-speaking-aura {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(225, 175, 95, 0.45),
+                0 0 28px rgba(220, 160, 70, 0.22),
+                0 3px 12px rgba(0, 0, 0, 0.85);
+    border-color: rgba(238, 208, 160, 0.85);
+  }
+  50% {
+    box-shadow: 0 0 26px rgba(235, 195, 120, 0.80),
+                0 0 44px rgba(225, 175, 80, 0.45),
+                0 4px 16px rgba(0, 0, 0, 0.95);
+    border-color: rgba(255, 230, 185, 1);
+  }
+}
+
+@keyframes avalon-speaking-dot {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+    filter: drop-shadow(0 0 6px #f7cf88);
+  }
+}
+
+.seat-marker.speaking {
+  opacity: 1 !important;
+  transform: translate(-50%, -50%) scale(1.055) !important;
+  animation: avalon-speaking-aura 2.2s ease-in-out infinite;
+}
+
+.seat-marker.speaking .seat-name::after {
+  content: ' ◉';
+  font-size: 12px;
+  color: #f2c47a;
+  display: inline-block;
+  animation: avalon-speaking-dot 1.4s ease-in-out infinite;
+}
+
+/* Highlighting player tags inside bubble */
+.player-tag {
+  color: #f5cf8e;
+  font-weight: 600;
+  text-shadow: 0 0 6px rgba(242, 196, 122, 0.4);
+}
+
+/* Mobile responsive viewports <= 760px */
+@media (max-width: 760px) {
+  .table-speech-bubble {
+    width: clamp(140px, 46vw, 210px);
+    min-height: 32px;
+    padding: 6px 9px;
+    font-size: 11px;
+    line-height: 1.38;
+    border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.85),
+                0 0 10px rgba(224, 180, 108, 0.18);
+  }
+
+  .table-speech-bubble::after {
+    width: 7px;
+    height: 7px;
+    bottom: -4px;
+    margin-left: -3.5px;
+  }
+
+  #self-speech-bubble,
+  .table-speech-bubble.seat-1,
+  .table-speech-bubble[data-seat="1"] {
+    bottom: 8%;
+    width: clamp(160px, 55vw, 240px);
+  }
+
+  .table-speech-bubble.seat-5,
+  .table-speech-bubble[data-seat="5"] {
+    left: 4%;
+    transform: translate(0, -100%);
+  }
+  .table-speech-bubble.seat-5.visible,
+  .table-speech-bubble[data-seat="5"].visible {
+    transform: translate(0, -100%);
+  }
+  .table-speech-bubble.seat-5.fade-out,
+  .table-speech-bubble[data-seat="5"].fade-out {
+    transform: translate(0, calc(-100% - 6px));
+  }
+  .table-speech-bubble.seat-5::after,
+  .table-speech-bubble[data-seat="5"]::after {
+    left: 18%;
+  }
+
+  .table-speech-bubble.seat-6,
+  .table-speech-bubble[data-seat="6"] {
+    left: 96%;
+    transform: translate(-100%, -100%);
+  }
+  .table-speech-bubble.seat-6.visible,
+  .table-speech-bubble[data-seat="6"].visible {
+    transform: translate(-100%, -100%);
+  }
+  .table-speech-bubble.seat-6.fade-out,
+  .table-speech-bubble[data-seat="6"].fade-out {
+    transform: translate(-100%, calc(-100% - 6px));
+  }
+  .table-speech-bubble.seat-6::after,
+  .table-speech-bubble[data-seat="6"]::after {
+    left: 82%;
+  }
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .table-speech-bubble {
+    transition: none !important;
+    transform: translate(-50%, 0) scale(1) !important;
+  }
+  .table-speech-bubble.seat-5,
+  .table-speech-bubble[data-seat="5"] {
+    transform: translate(-22%, -100%) scale(1) !important;
+  }
+  .table-speech-bubble.seat-6,
+  .table-speech-bubble[data-seat="6"] {
+    transform: translate(-78%, -100%) scale(1) !important;
+  }
+  .table-speech-bubble.fade-out {
+    opacity: 0 !important;
+  }
+
+  .seat-marker.speaking {
+    animation: none !important;
+    border-color: #eed0a0 !important;
+    box-shadow: 0 0 16px rgba(225, 175, 95, 0.5) !important;
+  }
+  .seat-marker.speaking .seat-name::after {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+  .typewriter-caret {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+}

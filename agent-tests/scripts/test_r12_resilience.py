@@ -24,62 +24,132 @@ class FaultInjectingMock(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
             model = req.get('model', 'unknown')
             prompt = req['input'] if self.path.endswith('/responses') else req['messages'][-1]['content']
+            if isinstance(prompt, list):
+                prompt = ''.join(b.get('text', '') if isinstance(b, dict) else str(b) for b in prompt)
             call_counts[model] += 1
             idx = call_counts[model]
 
             if '只回复 OK' in prompt:
-                self._send(200, model, 'OK')
+                self._send_text(200, model, 'OK')
+                return
+
+            if '刚才那句不合适' in prompt:
+                self._send_text(200, model, '我觉得这个名单可以先试一把，看任务结果再下定论。')
                 return
 
             if model.startswith('mimo-') and idx % 3 == 1:
+                data = b'{"error":{"code":"bad_gateway","type":"upstream_timeout"}}'
                 self.send_response(502)
                 self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
-                self.wfile.write(b'{"error":{"code":"bad_gateway","type":"upstream_timeout"}}')
+                self.wfile.write(data)
                 return
 
             if model == 'deepseek-v4.1-flash' and idx % 4 == 1:
-                self._send(200, model, '')
+                self._send_text(200, model, '')
                 return
 
-            if '"team"' in prompt and '恰好' in prompt:
-                size = int(re.search(r'恰好\s*(\d+)\s*位', prompt).group(1))
-                if model == 'deepseek-v4.1-flash':
-                    seats_str = ', '.join(f'"#{i}"' for i in range(1, size + 1))
-                    out = f'<think>我先权衡一下本轮谁比较可信。</think>\n```json\n{{"team": [{seats_str},]}}\n```'
+            is_tool = 'tools' in req and req.get('tool_choice') not in ('none', {'type': 'none'})
+            if is_tool:
+                choice = req.get('tool_choice') or {}
+                name = choice.get('name') or choice.get('function', {}).get('name')
+                if name in ('propose_team', 'review_team'):
+                    match = re.search(r'恰好\s*(\d+)\s*位', prompt)
+                    size = int(match.group(1)) if match else 2
+                    arguments = {'team': list(range(1, size + 1))}
+                    if name == 'review_team':
+                        arguments['reason'] = '依据公开讨论完成复核。'
+                elif name == 'cast_vote':
+                    arguments = {'approve': True}
+                elif name == 'submit_quest':
+                    arguments = {'fail': False}
+                elif name == 'assassinate':
+                    match = re.search(r'合法席位\s*\[([\d, ]+)\]', prompt)
+                    arguments = {'target': int(match.group(1).split(',')[0]) if match else 2}
                 else:
-                    out = json.dumps({'team': list(range(1, size + 1))})
-            elif '只输出' in prompt and '"approve"' in prompt:
-                if model == 'deepseek-v4.1-flash':
-                    out = '<think>队长提名合理，赞成。</think>根据讨论结果，我决定：{approve: "true",}'
-                else:
-                    out = '{"approve":true}'
-            elif '只输出' in prompt and '"fail"' in prompt:
-                out = '<think>隐藏身份或出黑杯</think>```json {"fail": true} ```'
-            elif '只输出' in prompt and '"target"' in prompt:
-                m = re.search(r'合法席位\s*\[([\d, ]+)\]', prompt)
-                target = int(m.group(1).split(',')[0]) if m else 2
-                out = f'<think>排查梅林候选人</think>{{"target": "#{target}"}}'
-            else:
-                out = (
-                    f'<think>内部思考不该出现在公屏</think>#2 赵康：针对本轮队长提名的阵容（第{idx}次发言），'
-                    '我仔细对比了前面几轮的公开票型和任务结果，认为目前 #1 张仁祥和 #3 赵晨兴的发言逻辑基本自洽。'
-                    '我们可以先通过这次提名来做一次实战验证，如果任务成功就能大幅缩小好人阵营的信任圈。'
-                    '但如果这一轮出现黑色圣杯，下一轮就必须立刻调整队长人选并重新审查所有投赞成票的人，因为'
-                )
-            self._send(200, model, out)
+                    raise AssertionError('unknown tool ' + str(name))
+                self._send_tool(200, model, name, arguments)
+                return
+
+            out = (
+                f'<think>内部思考不该出现在公屏</think>#2 赵康：针对本轮队长提名的阵容（第{idx}次发言），'
+                '我仔细对比了前面几轮的公开票型和任务结果，认为目前 #1 张仁祥和 #3 赵晨兴的发言逻辑基本自洽。'
+                '我们可以先通过这次提名来做一次实战验证，如果任务成功就能大幅缩小好人阵营的信任圈。'
+                '但如果这一轮出现黑色圣杯，下一轮就必须立刻调整队长人选并重新审查所有投赞成票的人，因为'
+            )
+            self._send_text(200, model, out)
         except Exception as e:
             print('fault mock error:', e)
             self.send_response(400)
             self.end_headers()
 
-    def _send(self, status, model, out):
+    def _send_tool(self, status, model, name, arguments):
         if '/responses' in self.path:
-            result = {'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': out}]}], 'usage': {'input_tokens': 250, 'output_tokens': 80}}
+            result = {
+                'status': 'completed',
+                'output': [{
+                    'type': 'function_call',
+                    'status': 'completed',
+                    'name': name,
+                    'arguments': json.dumps(arguments),
+                    'call_id': 'mock-call'
+                }],
+                'usage': {'input_tokens': 300, 'output_tokens': 70}
+            }
         elif '/messages' in self.path:
-            result = {'content': [{'type': 'text', 'text': out}], 'usage': {'input_tokens': 250, 'output_tokens': 80}}
+            result = {
+                'stop_reason': 'tool_use',
+                'content': [{
+                    'type': 'tool_use',
+                    'name': name,
+                    'input': arguments,
+                    'id': 'mock-tool'
+                }],
+                'usage': {'input_tokens': 300, 'output_tokens': 70}
+            }
         else:
-            result = {'choices': [{'message': {'content': out}}], 'usage': {'prompt_tokens': 250, 'completion_tokens': 80}}
+            call = {
+                'id': 'mock-call',
+                'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(arguments)}
+            }
+            result = {
+                'choices': [{
+                    'finish_reason': 'tool_calls',
+                    'message': {'content': None, 'tool_calls': [call]}
+                }],
+                'usage': {'prompt_tokens': 300, 'completion_tokens': 70}
+            }
+        self._write_json(status, result)
+
+    def _send_text(self, status, model, out):
+        if '/responses' in self.path:
+            result = {
+                'status': 'completed',
+                'output': [{
+                    'type': 'message',
+                    'content': [{'type': 'output_text', 'text': out}]
+                }],
+                'usage': {'input_tokens': 250, 'output_tokens': 80}
+            }
+        elif '/messages' in self.path:
+            result = {
+                'stop_reason': 'end_turn',
+                'content': [{'type': 'text', 'text': out}],
+                'usage': {'input_tokens': 250, 'output_tokens': 80}
+            }
+        else:
+            result = {
+                'choices': [{
+                    'finish_reason': 'stop',
+                    'message': {'content': out}
+                }],
+                'usage': {'prompt_tokens': 250, 'completion_tokens': 80}
+            }
+        self._write_json(status, result)
+
+    def _write_json(self, status, result):
         data = json.dumps(result, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')

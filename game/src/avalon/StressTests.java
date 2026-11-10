@@ -159,5 +159,9 @@ public final class StressTests {
         System.out.printf(Locale.ROOT,"PASS randomized stress: %d games, %d assertions, maxSteps=%d, %.2fs%n",games,checks,maxSteps,(System.nanoTime()-start)/1e9);
         System.out.println("Human roles="+roles+"; winners="+winners+"; phase visits="+phases);
         System.out.println("Extra coverage: public rejections="+rejections+", quest reveals="+fulfilledRounds+", human quest cards="+humanQuest+", human assassin decisions="+assassinHuman);
+        // The stress-test CLI is finished here. Exit explicitly so an HTTP client's
+        // non-daemon selector/keep-alive thread cannot hold the test runner open.
+        System.out.flush();
+        System.exit(0);
     }
 }

@@ -1,7 +1,7 @@
 package avalon;
 import java.util.*;
 
-/** Independent assertions for defects reported after R6. These use lawful test hooks only. */
+/** Independent assertions for defects reported after R6 and R12 multi-agent stability/game-theory upgrades. */
 public final class R7RegressionTests {
     static long checks=0;
     static void check(boolean b,String why){checks++;if(!b)throw new AssertionError(why);}
@@ -68,11 +68,39 @@ public final class R7RegressionTests {
         check(!critical.contains("不要当作事实"),"User quotation polluted permanent critical facts");
         check(!critical.contains("黑杯三张"),"Spoofed critical event accepted");
     }
+    static void testR12StabilityAndConsistency(){
+        // 1. Future timeout alignment: Game.futureTimeoutMillis() scales above 2x model timeout
+        long futureMs = Game.futureTimeoutMillis();
+        long reqMs = ModelGateway.configuredTimeoutSeconds() * 1000L;
+        check(futureMs >= reqMs * 2 + 10_000L, "Future timeout must exceed 2x model timeout: " + futureMs);
+
+        // 2. DeepSeek <think> + fenced JSON + string seat IDs + trailing commas + unquoted keys
+        Map<?,?> m1 = Json.extractObject("<think>\n分析第2轮票型\n</think>\n```json\n{\"team\": [2, 3, 5]}\n```");
+        check(m1 != null && List.of(2, 3, 5).equals(Json.extractSeatList(m1, "team")), "DeepSeek <think> + fenced JSON");
+        Map<?,?> m2 = Json.extractObject("<think>时间紧迫直接输出：{\"approve\": true}");
+        check(m2 != null && Boolean.TRUE.equals(Json.extractBoolean(m2, "approve", "赞成", "反对")), "Unclosed <think> JSON recovery");
+        Map<?,?> m3 = Json.extractObject("我的提名如下：{\"team\": [\"#2\", \"4号\",],} 请查收。");
+        check(m3 != null && List.of(2, 4).equals(Json.extractSeatList(m3, "team")), "String seat IDs and trailing comma repair");
+        Map<?,?> m4 = Json.extractObject("{approve: 'false', reason: '怀疑4号'}");
+        check(m4 != null && Boolean.FALSE.equals(Json.extractBoolean(m4, "approve", "赞成", "反对")), "Unquoted key and string boolean");
+
+        // 3. SpeechGuard sentence completeness and overlong truncation
+        String s1 = SpeechGuard.sanitize(2, "<think>思考过程</think>#2 赵康：我先核对一下上一轮的票型，觉得 #4 秦鉴的解释还有疑点，");
+        check(!s1.contains("<think>") && !s1.startsWith("#2") && s1.endsWith("。") && SpeechGuard.isCompleteAndValid(s1), "Sanitize prefix & comma: " + s1);
+        String longRaw = "我仔细核对了第一轮和第二轮的投票记录，发现 #3 赵晨兴和 #5 乔孟龙在关键轮次的票型高度一致。"
+            + "虽然目前还不能完全锁死谁出了失败卡，但当前队长提名的这套阵容风险明显偏低，我建议大家本轮先投赞成票通过。"
+            + "如果这轮任务再次出现黑色圣杯，下一轮我们必须把排查重点放在新加入的成员身上，绝对不能再继续盲目试错了，因为时间已经不够";
+        String s2 = SpeechGuard.sanitize(3, longRaw);
+        check(s2.length() <= 160 && s2.endsWith("。") && SpeechGuard.isCompleteAndValid(s2), "Overlong boundary truncation: " + s2);
+        List<String> own = List.of("我认为这支队伍包含上轮失败成员，目前风险太高，我本轮会投反对票。");
+        check(SpeechGuard.isRepetitive("我认为这支队伍包含上轮失败成员，目前风险太高，我本轮会投反对票！", own, List.of()), "Repetitive speech detected");
+    }
     public static void main(String[] args){
         testAICaptainMustProposeBeforeSpeech();
         testSelfSupportAndNoRecursiveSuspicion();
         testSabotageAndAssassinBias();
         testMemoryPoisoning();
-        System.out.println("PASS R7RegressionTests: "+checks+" assertions. AI proposal timing, captain voting, task coordination, assassin evidence, public memory safety.");
+        testR12StabilityAndConsistency();
+        System.out.println("PASS R7 & R12 RegressionTests: "+checks+" assertions. AI proposal timing, captain voting, task coordination, assassin evidence, public memory safety, R12 JSON/SpeechGuard/Future stability.");
     }
 }

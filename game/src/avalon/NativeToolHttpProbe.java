@@ -5,8 +5,8 @@ import java.util.Map;
 /** One process per local HTTP fixture, with a synthetic credential and no paid provider. */
 public final class NativeToolHttpProbe {
     public static void main(String[] args){
-        if(args.length!=3)throw new IllegalArgumentException("model tool expected_success");
-        ModelGateway gateway=new ModelGateway(1,args[0]);
+        if(args.length!=3)throw new IllegalArgumentException("model|default tool expected_success");
+        ModelGateway gateway="default".equals(args[0])?new ModelGateway(1):new ModelGateway(1,args[0]);
         String response=gateway.completeToolValid(GameToolCalling.actionDirective(args[1]),
             "Submit one legal action for this native-tool protocol probe.",0.1,128,
             s->Json.extractObject(s)!=null,"参数必须符合工具定义。",args[1]);

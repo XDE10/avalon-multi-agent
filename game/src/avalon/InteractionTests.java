@@ -62,6 +62,9 @@ public final class InteractionTests {
     check(!state.containsKey("roleBySeat")&&!state.containsKey("bots"),"API state has no hidden roles");
     check(Game.calledOutSeat("这车 #2、#3 我没意见。",1)==0,"Listing names is not a call-out");
     check(Game.calledOutSeat("#5 你凭啥带 #2？",1)==5,"First seat in a question is called out");
+    check(Game.calledOutSeat("我完全赞成 #2 的看法，但 #5 你上一轮为啥投反对票？",1)==5,"Praise clause does not steal call-out from question clause");
+    check(Game.calledOutSeats("#2 和 #5 你们俩刚才的话完全对不上，解释一下？",1).equals(List.of(2,5)),"Multi-seat call-out extracts both seats");
+    check(!SpeechGuard.tooLong("<think>"+"思考过程".repeat(30)+"</think>#3 赵晨兴：这车我赞成，#2上一轮配合挺稳的。"),"tooLong strips <think> and speaker prefix before measuring");
     List<String> sample=new ArrayList<>();
     sample.add("一号的第一句话");
     for(int i=1;i<=100;i++)sample.add("公开事实"+i+"；"+"测试文本".repeat(50));

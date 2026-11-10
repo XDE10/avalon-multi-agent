@@ -35,7 +35,7 @@ git status --short
 
 ### DeepSeek fallback through Juflow
 
-Seats **#2 and #6** keep OpenCode Go DeepSeek as primary. When that provider returns HTTP 429/408/5xx, times out, or has a transport/DNS failure, both seats switch to Juflow's OpenAI-compatible Chat Completions endpoint for the rest of that JVM run. HTTP 401/403 are not hidden by failover. The shared circuit breaker prevents seat #6 from immediately repeating a failing Go request after seat #2 has already opened the circuit.
+Seats **#2 and #6** keep OpenCode Go DeepSeek as primary. When that provider returns HTTP 429/408/5xx, times out, or has a transport/DNS failure, both seats switch to Juflow's OpenAI-compatible Chat Completions endpoint while the shared circuit is open. OpenCode Go is eligible again after the configured cooldown (180 seconds by default). HTTP 401/403 are not hidden by failover. The shared circuit breaker prevents seat #6 from immediately repeating a failing Go request after seat #2 has already opened the circuit.
 
 The Juflow overview documents `https://juflowai.com/v1` as the OpenAI Base URL and lists `DeepSeek-V4.1-flash` as a model ID. Native Tool Calling is not assumed from the overview: preflight sends a real `propose_team` function call and refuses live-game admission if Juflow does not return a valid native tool call.
 
@@ -51,7 +51,7 @@ The helper sets a deliberately conservative estimate of **USD 0.21 input / USD 0
 
 **Normal startup never asks you to copy an API key.** Both launchers load the repository-root `.env` automatically; non-empty environment variables already exported in the shell take precedence. If a required key is absent, the autonomous-game launcher stops with the expected `.env` path instead of prompting every time.
 
-Seat **#4 uses paid `glm-5.3`**. Preflight never silently downgrades this seat to a free model, and rejects a stale explicit free-model override.
+Seats **#3 and #4 use `glm-5.3-flash`** by default. Preflight never silently downgrades this seat to a free model, and rejects a stale explicit free-model override.
 
 ### Run the project
 
@@ -73,7 +73,7 @@ The actual playable game starts at `http://127.0.0.1:8765/` by default.
 
 The Java game agents now support **provider-native function/tool calls** for `propose_team`, `review_team`, `cast_vote`, `submit_quest` and `assassinate`. The engine, not the model, validates and applies each requested action. Three protocols are implemented: OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. All six autonomous seats are independent; the Web game still leaves seat #1 to a human.
 
-The feature defaults to `AVALON_NATIVE_TOOL_CALLING=auto`: enabled for official OpenCode Go endpoints and disabled for local test stubs. Set `=1` to force native mode, or `=0` to restore prior JSON output mode. For local protocol verification, run:
+Model actions require native Tool Calling. Offline HTTP tests use local stubs that return the same tool envelopes. For local protocol verification, run:
 
 ```bash
 bash agent-tests/scripts/build.sh

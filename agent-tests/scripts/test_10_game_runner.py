@@ -18,7 +18,7 @@ class Mock(BaseHTTPRequestHandler):
             prompt=req['input'] if self.path.endswith('/responses') else req['messages'][-1]['content']
             if isinstance(prompt,list):  # Anthropic content blocks with cache breakpoints
                 prompt=''.join(block.get('text','') for block in prompt)
-            if 'tools' in req:
+            if 'tools' in req and req.get('tool_choice') not in ('none', {'type': 'none'}):
                 choice=req.get('tool_choice') or {}
                 name=choice.get('name') or choice.get('function',{}).get('name')
                 if name in ('propose_team','review_team'):
@@ -77,16 +77,17 @@ try:
         assert stats['games_completed']==10,stats
         assert stats['games_full_six_model']==0,stats
         assert stats['games_all_mock_success']>=8,stats
-        assert len(stats['model_stats'])==5,stats
+        assert len(stats['model_stats'])==4,stats
         # Every seat-1 response must originate from the sixth model, not the old Java script.
         events=[json.loads(line) for line in Path(tmp+'/events.jsonl').read_text(encoding='utf-8').splitlines()]
         for number in range(1,11):
             rows=[e for e in events if e.get('game')==number]
             calls=[e for e in rows if e.get('kind')=='model_call']
             assert {e['seat'] for e in calls}==set(range(1,7)),(number,{e['seat'] for e in calls})
-            assert len({e['model'] for e in calls})==5,number
+            assert len({e['model'] for e in calls})==4,number
             seats={e['seat']:e['model'] for e in calls}
             assert seats[2]==seats[6]=='deepseek-v4.1-flash',seats
+            assert seats[3]==seats[4]=='glm-5.3-flash',seats
             assert any(e['model']=='gpt-6-luna' and e['seat']==1 for e in calls),number
             assert any(e.get('kind')=='game_start' and e.get('seat_1_mode')=='model' for e in rows),number
             # Seat #1 is a regular agent: one turn per nomination plus at most one reply, like every seat.

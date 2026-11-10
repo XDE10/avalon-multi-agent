@@ -47,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
             status = 429
             payload = {"error": {"code": "rate_limit_exceeded", "type": "server_error",
                                  "message": "provider capacity rate limit"}}
-        elif self.path.startswith("/juflow/") and "tools" in body:
+        elif self.path.startswith("/juflow/") and "tools" in body and body.get("tool_choice") not in ("none", {"type": "none"}):
             status = 200
             payload = tool_payload([1, 2] if state["scenario"].startswith("preflight") else [2, 3])
         elif self.path.startswith("/juflow/"):

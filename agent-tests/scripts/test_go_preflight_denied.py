@@ -8,7 +8,13 @@ RUNTIME=ROOT/'runtime'
 RUNTIME.mkdir(parents=True,exist_ok=True)
 class Denied(BaseHTTPRequestHandler):
     def do_POST(self):
-        self.send_response(403);self.end_headers()
+        length = int(self.headers.get('Content-Length', '0'))
+        if length > 0:
+            self.rfile.read(length)
+        self.send_response(403)
+        self.send_header('Content-Length', '0')
+        self.send_header('Connection', 'close')
+        self.end_headers()
     def log_message(self,*a):pass
 server=ThreadingHTTPServer(('127.0.0.1',0),Denied)
 threading.Thread(target=server.serve_forever,daemon=True).start()

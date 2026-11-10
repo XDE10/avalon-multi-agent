@@ -122,6 +122,17 @@ final class GameToolCalling {
         }
     }
 
+    /**
+     * Speech requests carry the identical tool block with tool calls disabled. Providers render
+     * tools before the system prompt, so without this a speech request and an action request
+     * from the same seat share no cacheable prefix at all.
+     */
+    static void attachDisabled(Map<String,Object> request,ModelGateway.ApiFamily family,boolean anthropicCacheBreakpoint) {
+        request.put("tools",registry(family,anthropicCacheBreakpoint));
+        if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)request.put("tool_choice",ordered("type","none"));
+        else request.put("tool_choice","none");
+    }
+
     /** Agent-authored private note, flattened and bounded; empty when absent. */
     static String note(Map<?,?> args) {
         if(args==null || !(args.get(NOTE) instanceof String raw))return "";

@@ -16,6 +16,7 @@ finish(){
   cat "$LATEST"
 }
 trap finish EXIT
+if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
 run(){ echo "===== $* =====" | tee -a "$OUT"; "$@" >> "$OUT" 2>&1; echo "PASS $*" | tee -a "$OUT"; }
 cd "$ROOT"
 run bash game/scripts/build.sh
@@ -27,7 +28,8 @@ run java -cp agent-tests/bin avalon.InteractionTests
 run java -cp agent-tests/bin avalon.R7RegressionTests
 run java -cp agent-tests/bin avalon.EngineTests 1000
 run java -cp game/bin avalon.EngineTests 5000
-run python3 agent-tests/scripts/test_10_game_runner.py
-run python3 game/scripts/test_web_e2e.py
+run java -Xmx768m -cp game/bin avalon.StressTests 500 20261107
+run "$PY" agent-tests/scripts/test_10_game_runner.py
+run "$PY" game/scripts/test_web_e2e.py
 if command -v node >/dev/null 2>&1; then run node --check game/web/app.js; fi
 STATUS=PASS
