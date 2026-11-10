@@ -51,7 +51,7 @@ The helper sets a deliberately conservative estimate of **USD 0.21 input / USD 0
 
 **Normal startup never asks you to copy an API key.** Both launchers load the repository-root `.env` automatically; non-empty environment variables already exported in the shell take precedence. If a required key is absent, the autonomous-game launcher stops with the expected `.env` path instead of prompting every time.
 
-Seat **#4 uses paid `mimo-v2.6-flash`**. Preflight never silently downgrades this seat to the slower free MiMo or Beam model, and rejects a stale explicit free-model override.
+Seat **#4 uses paid `glm-5.3`**. Preflight never silently downgrades this seat to a free model, and rejects a stale explicit free-model override.
 
 ### Run the project
 

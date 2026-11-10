@@ -19,11 +19,11 @@ public final class ToolCallingFuzzTests {
     }
     private static Map<String,Object> envelope(ModelGateway.ApiFamily family,String name,Object args){
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES)
-            return obj("output",List.of(obj("type","function_call","name",name,
+            return obj("status","completed","output",List.of(obj("type","function_call","status","completed","name",name,
                 "arguments",args instanceof String?args:Json.stringify(args))));
         if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)
-            return obj("content",List.of(obj("type","tool_use","name",name,"input",args)));
-        return obj("choices",List.of(obj("message",obj("tool_calls",
+            return obj("stop_reason","tool_use","content",List.of(obj("type","tool_use","name",name,"input",args)));
+        return obj("choices",List.of(obj("finish_reason","tool_calls","message",obj("tool_calls",
             List.of(obj("type","function","function",obj("name",name,
                 "arguments",args instanceof String?args:Json.stringify(args))))))));
     }
@@ -87,6 +87,9 @@ public final class ToolCallingFuzzTests {
             Map<String,Object> req=obj("model","mock");
             GameToolCalling.attach(req,family,name);
             check(req.containsKey("tools") && req.containsKey("tool_choice"),"missing forced choice n="+n);
+            if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES)
+                check(Boolean.TRUE.equals(((Map<?,?>)req.get("tool_choice")).get("disable_parallel_tool_use")),"parallel Anthropic tools enabled n="+n);
+            else check(Boolean.FALSE.equals(req.get("parallel_tool_calls")),"parallel tools enabled n="+n);
             check(GameToolCalling.extract(envelope(family,name,valid),family,name).success(),
                 "valid native tool rejected n="+n);
             check(!GameToolCalling.extract(envelope(family,name,bad),family,name).success(),

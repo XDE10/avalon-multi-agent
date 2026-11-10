@@ -29,9 +29,10 @@ public final class GoPreflight {
         return "1".equals(System.getenv().getOrDefault("AVALON_ALLOW_PAID_MODEL_FALLBACK","0"));
     }
     static boolean recoverable(String code) {
-        return code.equals("http_400") || code.equals("http_404") || code.equals("empty_or_unrecognized_output") ||
-               code.equals("invalid_json_response") || code.equals("unrecognized_response") ||
-               code.equals("parse_or_protocol_error");
+        return code.startsWith("tool_") || code.equals("invalid_schema_or_content")
+            || code.equals("http_400") || code.equals("http_404")
+            || code.equals("empty_or_unrecognized_output") || code.equals("invalid_json_response")
+            || code.equals("unrecognized_response") || code.equals("parse_or_protocol_error");
     }
     public static void main(String[] args) {
         if(!"opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER",""))) {
@@ -68,7 +69,7 @@ public final class GoPreflight {
             String primary=candidates.get(0);
             for(String candidate:candidates) {
                 if(seat==4 && isFreeModel(candidate)) {
-                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid mimo-v2.6-flash.%n",candidate);
+                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid glm-5.3.%n",candidate);
                     break;
                 }
                 if(!candidate.equals(primary) && !isFreeModel(candidate) && !paidFallbackAllowed()) {
@@ -97,21 +98,47 @@ public final class GoPreflight {
                         ok=false;
                         break;
                     }
+                    String nativeToolProbe=gateway.completeToolValid(
+                        GameToolCalling.actionDirective(GameToolCalling.PROPOSE),
+                        "请提交一支预检队伍，任意选择两个不同合法席位。",
+                        0.0,160,
+                        value->{
+                            Map<?,?> parsed=Json.extractObject(value);
+                            if(parsed==null || !GameToolCalling.validArguments(GameToolCalling.PROPOSE,parsed))return false;
+                            List<Integer> team=Json.extractSeatList(parsed,"team");
+                            return team!=null && team.size()==2;
+                        },
+                        "team 必须包含两个不同合法席位。",
+                        GameToolCalling.PROPOSE);
+                    if(nativeToolProbe==null){
+                        System.err.printf("FAIL seat %d model %s native Tool Calling outcome=%s (see private audit JSONL)%n",
+                            seat,candidate,gateway.lastOutcome);
+                        if(!recoverable(gateway.lastOutcome))break;
+                        System.err.printf("SWITCH seat %d: trying an alternate model with native Tool Calling%n",seat);
+                        continue;
+                    }
+                    if(ModelGateway.costGuardEnabled() && !gateway.lastUsageComplete){
+                        System.err.printf("FAIL seat %d model %s native_tool_usage_unknown; cost-safe preflight refuses live games%n",
+                            seat,candidate);
+                        ok=false;break;
+                    }
+                    if("juflow".equals(gateway.activeProviderId))juflowToolProbeDone=true;
                     if(gateway.fallbackRequested() && !juflowToolProbeDone){
                         if(!gateway.fallbackEnabled()){
                             System.err.println("FAIL: Juflow fallback was requested but its key or endpoint configuration is invalid.");
                             ok=false;break;
                         }
-                        String toolProbe=gateway.completeFallbackToolValid(
-                            "你正在执行 API 原生 Tool Calling 能力测试。不要输出普通文本，必须调用指定工具。",
-                            "请调用 propose_team 工具，参数 team 必须为 [1,2]。",
+                        String toolProbe=gateway.completeJuflowToolValid(
+                            GameToolCalling.actionDirective(GameToolCalling.PROPOSE),
+                            "请提交一支预检队伍，任意选择两个不同合法席位。",
                             0.0,160,
                             value->{
                                 Map<?,?> parsed=Json.extractObject(value);
-                                return parsed!=null && GameToolCalling.validArguments(GameToolCalling.PROPOSE,parsed)
-                                    && List.of(1,2).equals(Json.extractSeatList(parsed,"team"));
+                                if(parsed==null || !GameToolCalling.validArguments(GameToolCalling.PROPOSE,parsed))return false;
+                                List<Integer> team=Json.extractSeatList(parsed,"team");
+                                return team!=null && team.size()==2;
                             },
-                            "必须使用原生 propose_team 工具，参数 team=[1,2]。",
+                            "team 必须包含两个不同合法席位。",
                             GameToolCalling.PROPOSE);
                         if(toolProbe==null){
                             System.err.printf("FAIL: Juflow DeepSeek fallback native Tool Calling failed outcome=%s%n",gateway.lastOutcome);
@@ -125,7 +152,7 @@ public final class GoPreflight {
                         juflowToolProbeDone=true;
                     }
                     used.add(candidate);chosen.put(seat,candidate);seatOk=true;
-                    System.out.printf("OK seat %d model %s (response and usage received)%n",seat,candidate);
+                    System.out.printf("OK seat %d model %s (text + native Tool Calling verified)%n",seat,candidate);
                     break;
                 }
                 System.err.printf("FAIL seat %d model %s outcome=%s (see private audit JSONL)%n",seat,candidate,gateway.lastOutcome);
@@ -161,6 +188,6 @@ public final class GoPreflight {
                 System.err.println("FAIL: cannot persist model choices: "+e.getClass().getSimpleName());System.exit(5);
             }
         }
-        System.out.println("PREFLIGHT_PASS: all required seats passed; DeepSeek seats 2/6 share the primary model; Juflow native-tool fallback was verified when enabled; assignments persisted");
+        System.out.println("PREFLIGHT_PASS: all required seats passed text and native Tool Calling checks; DeepSeek seats 2/6 share the primary model; Juflow native-tool fallback was verified when enabled; assignments persisted");
     }
 }

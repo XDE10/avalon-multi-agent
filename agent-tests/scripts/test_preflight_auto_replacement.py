@@ -3,7 +3,7 @@
 before the real game JVM, never silently substituted within a round.
 No external APIs and no real credentials are used.
 """
-import json, os, subprocess, tempfile, threading
+import json, os, re, subprocess, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -14,19 +14,50 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         req=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
         model=req['model']; seen.append(model)
+        if self.path.endswith('/responses'):
+            family='responses'; prompt=req.get('input','')
+        elif self.path.endswith('/messages'):
+            family='messages'; prompt=req.get('messages',[{}])[-1].get('content','')
+        else:
+            family='chat'; prompt=req.get('messages',[{}])[-1].get('content','')
         if model == 'gpt-6-luna':
             status=400; resp={'error':{'type':'invalid_request','code':'unsupported_model'}}
         elif model=='mimo-v2.6-flash-free':
             status=200; resp={'choices':[]}
         else:
             status=200
-            txt='OK' if '只回复 OK' in str(req) else '我认为应该根据已经发生的公投和任务重新审查提名。'
-            if 'responses' in self.path:
-                resp={'output':[{'type':'message','content':[{'type':'output_text','text':txt}]}]}
-            elif 'messages' in self.path:
-                resp={'content':[{'type':'text','text':txt}]}
+            if 'tools' in req:
+                tool=req['tools'][0]
+                name=tool.get('name') or tool.get('function',{}).get('name')
+                size_match=re.search(r'恰好\s*(\d+)\s*位',prompt)
+                size=int(size_match.group(1)) if size_match else 2
+                pool_match=re.search(r'必须从这些席位\s*\[([0-9, ]+)\]',prompt)
+                pool=[int(x) for x in pool_match.group(1).split(',')] if pool_match else [1,2,3,4,5,6]
+                if name in ('propose_team','review_team'):
+                    args={'team':pool[:size]}
+                    if name=='review_team':args['reason']='依据公开讨论作出最终复核。'
+                elif name=='cast_vote':args={'approve':True}
+                elif name=='submit_quest':args={'fail':False}
+                elif name=='assassinate':
+                    m=re.search(r'合法席位\s*\[([0-9, ]+)\]',prompt)
+                    args={'target':int(m.group(1).split(',')[0]) if m else 2}
+                else:raise AssertionError(name)
+                if family=='responses':
+                    resp={'status':'completed','output':[{'type':'function_call','status':'completed','name':name,'arguments':json.dumps(args),'call_id':'mock-call'}]}
+                elif family=='messages':
+                    resp={'stop_reason':'tool_use','content':[{'type':'tool_use','name':name,'input':args,'id':'mock-tool'}]}
+                else:
+                    call={'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
+                    resp={'choices':[{'finish_reason':'tool_calls','message':{'tool_calls':[call]}}]}
             else:
-                resp={'choices':[{'message':{'content':txt}}]}
+                txt='OK' if '只回复 OK' in str(req) else '我认为应该根据已经发生的公投和任务重新审查提名。'
+                if family=='responses':
+                    resp={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':txt}]}]}
+                elif family=='messages':
+                    resp={'stop_reason':'end_turn','content':[{'type':'text','text':txt}]}
+                else:
+                    resp={'choices':[{'finish_reason':'stop','message':{'content':txt}}]}
+            resp.setdefault('usage',{'input_tokens':20,'output_tokens':8})
         data=json.dumps(resp).encode()
         self.send_response(status);self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -56,9 +87,9 @@ try:
         assert len(mapping)==6 and len(set(mapping.values()))==5,mapping
         assert mapping['AVALON_SEAT_2_MODEL']==mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
         assert mapping['AVALON_SEAT_1_MODEL']=='gpt-5.4-nano',mapping
-        assert mapping['AVALON_SEAT_4_MODEL']=='mimo-v2.6-flash',mapping
+        assert mapping['AVALON_SEAT_4_MODEL']=='glm-5.3',mapping
         assert mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
-        assert 'gpt-6-luna' in seen and 'mimo-v2.6-flash' in seen and 'gpt-5.4-nano' in seen,seen
+        assert 'gpt-6-luna' in seen and 'glm-5.3' in seen and 'gpt-5.4-nano' in seen,seen
         assert 'mimo-v2.6-flash-free' not in seen and 'beam-free' not in seen,seen
         # Crucial: the separate JVM (real runner) receives the chosen models.
         env.update(mapping);env['AVALON_REAL_GAMES']='1'
@@ -69,7 +100,7 @@ try:
         rows=[e for e in events if e.get('kind')=='model_call' and e.get('game')==1]
         actual={e['seat']:e['model'] for e in rows}
         assert len(actual)==6 and len(set(actual.values()))==5,actual
-        assert actual[1]=='gpt-5.4-nano' and actual[4]=='mimo-v2.6-flash' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
+        assert actual[1]=='gpt-5.4-nano' and actual[4]=='glm-5.3' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
         # Without explicit opt-in, a paid backup must never be called.
         seen.clear()
         env_no_paid=dict(env)
@@ -84,8 +115,8 @@ try:
         assert probe_no_paid.returncode==0,(probe_no_paid.stdout,probe_no_paid.stderr)
         no_paid_mapping=dict(line.strip().split('=',1) for line in Path(env_no_paid['AVALON_EFFECTIVE_MODELS_FILE']).read_text().splitlines())
         assert no_paid_mapping['AVALON_SEAT_1_MODEL']=='beam-free',no_paid_mapping
-        assert no_paid_mapping['AVALON_SEAT_4_MODEL']=='mimo-v2.6-flash',no_paid_mapping
-        assert 'gpt-5.4-nano' not in seen and 'mimo-v2.6-flash' in seen,seen
+        assert no_paid_mapping['AVALON_SEAT_4_MODEL']=='glm-5.3',no_paid_mapping
+        assert 'gpt-5.4-nano' not in seen and 'glm-5.3' in seen,seen
         assert 'mimo-v2.6-flash-free' not in seen,seen
         print('PASS: paid fallback candidates remain opt-in; seat 4 paid primary is always allowed')
         print('PASS: seat 4 never downgrades to free MiMo/Beam; verified assignments reach the separate game JVM')

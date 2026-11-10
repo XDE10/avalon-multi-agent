@@ -9,7 +9,7 @@ Six independent model-controlled seats, **five model IDs** (DeepSeek is shared b
 | #1 张仁祥 | Simulated Player (`SeatOneModel`) | `gpt-6-luna` |
 | #2 赵康 | 慢热的证据派 (`the_observer`) | `deepseek-v4.1-flash` |
 | #3 赵晨兴 | 条理清晰的推演者 (`the_analyst`) | `glm-5.3-flash` |
-| #4 秦鉴 | 直截了当的追问者 (`the_cross_examiner`) | `mimo-v2.6-flash` |
+| #4 秦鉴 | 直截了当的追问者 (`the_cross_examiner`) | `glm-5.3` |
 | #5 乔孟龙 | 爽快的试错派 (`the_experimenter`) | `minimax-m3` |
 | #6 朱泰宇 | 能听懂人情的协调派 (`the_mediator`) | `deepseek-v4.1-flash` |
 

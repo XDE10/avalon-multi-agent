@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Real HTTP serialization/response regression with localhost only; no paid calls.
-
-Run from agent-tests: python3 scripts/test_native_tool_http.py
-"""
+"""Native-only provider HTTP contract tests; localhost only, no paid calls."""
 import http.server
 import json
 import os
@@ -12,7 +9,7 @@ import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = [("gpt-6-luna", "responses"), ("glm-5.3-flash", "chat"),
-          ("minimax-m3", "messages")]
+          ("glm-5.3", "chat"), ("minimax-m3", "messages")]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -22,20 +19,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         family = self.path.strip("/")
         assert family in ("responses", "chat", "messages"), family
         scenario = self.server.scenario
-        if scenario in ("unsupported_native", "legacy_extra_field", "legacy_bad_type") and "tools" not in request:
-            legacy_payload = ('{"approve":true,"admin":true}' if scenario == "legacy_extra_field"
-                else '{"approve":"true"}' if scenario == "legacy_bad_type" else '{"approve":true}')
-            legacy = ({"output_text": legacy_payload} if family == "responses"
-                else {"content": [{"type": "text", "text": legacy_payload}]} if family == "messages"
-                else {"choices": [{"message": {"content": legacy_payload}}]})
-            body = json.dumps(legacy).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            self.server.seen += 1
-            return
+
+        # Every action request must be a forced native tool call. A plain-text
+        # response is never accepted as a compatibility fallback.
         assert "tools" in request and len(request["tools"]) == 1, request
         assert "tool_choice" in request, request
         tool = request["tools"][0]
@@ -43,32 +29,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if family == "responses":
             assert tool["type"] == "function" and tool["name"] == "cast_vote"
             assert choice == {"type": "function", "name": "cast_vote"}
+            assert request.get("parallel_tool_calls") is False
         elif family == "messages":
             assert tool["name"] == "cast_vote" and "input_schema" in tool
-            assert choice == {"type": "tool", "name": "cast_vote"}
+            assert choice == {"type": "tool", "name": "cast_vote", "disable_parallel_tool_use": True}
         else:
             assert tool["function"]["name"] == "cast_vote"
             assert choice == {"type": "function", "function": {"name": "cast_vote"}}
+            assert request.get("parallel_tool_calls") is False
+
         schema = (tool["function"].get("parameters") if family == "chat"
                   else tool.get("input_schema", tool.get("parameters")))
         assert schema["additionalProperties"] is False
         assert schema["properties"]["approve"]["type"] == "boolean"
-        name = "other_tool" if scenario == "wrong_name" else "cast_vote"
-        arguments = '{"approve":"true"}' if scenario == "bad_type" else '{"approve":true}'
-        if family == "responses":
-            call = {"type": "function_call", "name": name,
-                    "arguments": arguments, "call_id": "call_one"}
-            response = {"output": [call, call] if scenario == "multiple" else [call]}
-        elif family == "messages":
-            call = {"type": "tool_use", "name": name,
-                    "input": json.loads(arguments), "id": "tool_one"}
-            response = {"content": [call, call] if scenario == "multiple" else [call]}
+
+        if scenario == "unsupported_native":
+            status = 400
+            response = {"error": {"code": "unsupported_tool_call", "type": "invalid_request"}}
+        elif scenario == "forbidden":
+            status = 403
+            response = {"error": {"code": "permission_denied", "type": "authentication_error"}}
         else:
-            call = {"type": "function", "function": {"name": name, "arguments": arguments}}
-            response = {"choices": [{"message":
-                {"tool_calls": [call, call] if scenario == "multiple" else [call]}}]}
-        response["usage"] = {"input_tokens": 10, "output_tokens": 5}
-        status = 403 if scenario == "forbidden" else (400 if scenario in ("unsupported_native","legacy_extra_field","legacy_bad_type") else 200)
+            status = 200
+            name = "other_tool" if scenario == "wrong_name" else "cast_vote"
+            arguments = {"approve": "true"} if scenario == "bad_type" else {"approve": True}
+            if family == "responses":
+                call = {"type": "function_call", "status": "completed",
+                        "name": name, "arguments": json.dumps(arguments), "call_id": "call_one"}
+                response = {"status": "completed",
+                            "output": [call, dict(call)] if scenario == "multiple" else [call]}
+                if scenario == "incomplete_response":
+                    response["status"] = "incomplete"
+                if scenario == "incomplete_call":
+                    response["output"][0]["status"] = "incomplete"
+            elif family == "messages":
+                call = {"type": "tool_use", "name": name, "input": arguments, "id": "tool_one"}
+                response = {"stop_reason": "tool_use",
+                            "content": [call, dict(call)] if scenario == "multiple" else [call]}
+                if scenario == "anthropic_tool_protocol_fallback":
+                    response["stop_reason"] = "end_turn"
+            else:
+                call = {"type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
+                response = {"choices": [{"message": {
+                    "tool_calls": [call, dict(call)] if scenario == "multiple" else [call]
+                }, "finish_reason": "tool_calls"}]}
+                if scenario == "bad_finish_reason":
+                    response["choices"][0]["finish_reason"] = "stop"
+                if scenario == "missing_finish_reason":
+                    response["choices"][0].pop("finish_reason")
+            response["usage"] = {"input_tokens": 10, "output_tokens": 5}
+
         body = json.dumps(response).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -93,7 +103,8 @@ def run_test():
     env.update({
         "AVALON_PROVIDER": "opencode_go",
         "OPENCODE_GO_API_KEY": "LOCAL_TEST_ONLY_NOT_A_REAL_KEY",
-        "AVALON_NATIVE_TOOL_CALLING": "1",
+        # Even an obsolete explicit opt-out must not disable native action calls.
+        "AVALON_NATIVE_TOOL_CALLING": "0",
         "OPENCODE_GO_CHAT_ENDPOINT": base + "/chat",
         "OPENCODE_GO_RESPONSES_ENDPOINT": base + "/responses",
         "OPENCODE_GO_MESSAGES_ENDPOINT": base + "/messages",
@@ -101,15 +112,32 @@ def run_test():
         "AVALON_AI_TIMEOUT_SECONDS": "5",
     })
     verified = 0
+    scenarios = [
+        "success", "wrong_name", "bad_type", "multiple", "forbidden",
+        "unsupported_native", "bad_finish_reason", "missing_finish_reason",
+        "anthropic_tool_protocol_fallback", "incomplete_response", "incomplete_call"
+    ]
     try:
-        for model, _family in MODELS:
-            for scenario in ("success", "wrong_name", "bad_type", "multiple", "forbidden",
-                             "unsupported_native", "legacy_extra_field", "legacy_bad_type"):
+        for model, family in MODELS:
+            for scenario in scenarios:
+                # Provider-specific terminal-state scenarios are meaningful only
+                # on their corresponding protocol; other models still get the
+                # generic invalid-tool coverage above.
+                if scenario == "bad_finish_reason" and family != "chat":
+                    continue
+                if scenario == "missing_finish_reason" and family != "chat":
+                    continue
+                if scenario == "anthropic_tool_protocol_fallback" and family != "messages":
+                    continue
+                if scenario in ("incomplete_response", "incomplete_call") and family != "responses":
+                    continue
                 server.scenario = scenario
-                result = subprocess.run(["java", "-cp", str(ROOT / "bin"),
-                    "avalon.NativeToolHttpProbe", model, "cast_vote",
-                    str(scenario in ("success", "unsupported_native")).lower()], env=env, cwd=ROOT,
-                    capture_output=True, text=True, timeout=18, check=False)
+                expected = scenario in ("success", "anthropic_tool_protocol_fallback")
+                result = subprocess.run(
+                    ["java", "-cp", str(ROOT / "bin"), "avalon.NativeToolHttpProbe",
+                     model, "cast_vote", str(expected).lower()],
+                    env=env, cwd=ROOT, capture_output=True, text=True, timeout=18, check=False
+                )
                 if result.returncode:
                     raise AssertionError("%s %s exit=%s\nstdout=%s\nstderr=%s"
                         % (model, scenario, result.returncode, result.stdout, result.stderr))

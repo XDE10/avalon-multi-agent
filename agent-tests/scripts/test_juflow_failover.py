@@ -13,24 +13,27 @@ RUNTIME = ROOT / "runtime"
 RUNTIME.mkdir(parents=True, exist_ok=True)
 state = {"scenario": "", "primary": 0, "juflow": 0}
 
-def tool_payload(team):
-    return {
-        "choices": [{
-            "message": {
-                "content": None,
-                "tool_calls": [{
-                    "id": "call_mock",
-                    "type": "function",
-                    "function": {
-                        "name": "propose_team",
-                        "arguments": json.dumps({"team": team})
-                    }
-                }]
-            },
-            "finish_reason": "tool_calls"
-        }],
-        "usage": {"prompt_tokens": 15, "completion_tokens": 4}
-    }
+def tool_payload(path, body, team):
+    tool = body["tools"][0]
+    name = tool.get("name") or tool.get("function", {}).get("name")
+    arguments = {"team": team}
+    if name == "review_team":
+        arguments["reason"] = "依据公开讨论复核。"
+    if path.endswith("/responses"):
+        return {"status": "completed", "output": [{
+            "type": "function_call", "status": "completed", "name": name,
+            "arguments": json.dumps(arguments), "call_id": "call_mock"
+        }], "usage": {"input_tokens": 15, "output_tokens": 4}}
+    if path.endswith("/messages"):
+        return {"stop_reason": "tool_use", "content": [{
+            "type": "tool_use", "name": name, "input": arguments, "id": "tool_mock"
+        }], "usage": {"input_tokens": 15, "output_tokens": 4}}
+    return {"choices": [{
+        "message": {"content": None, "tool_calls": [{
+            "id": "call_mock", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments)}
+        }]}, "finish_reason": "tool_calls"
+    }], "usage": {"prompt_tokens": 15, "completion_tokens": 4}}
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -49,14 +52,17 @@ class Handler(BaseHTTPRequestHandler):
                                  "message": "provider capacity rate limit"}}
         elif self.path.startswith("/juflow/") and "tools" in body:
             status = 200
-            payload = tool_payload([1, 2] if state["scenario"].startswith("preflight") else [2, 3])
+            payload = tool_payload(self.path, body, [1, 2] if state["scenario"].startswith("preflight") else [2, 3])
         elif self.path.startswith("/juflow/"):
             status = 200
             payload = {"choices": [{"message": {"content": "OK"}}],
                        "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+        elif "tools" in body:
+            status = 200
+            payload = tool_payload(self.path, body, [1, 2])
         elif self.path.endswith("/responses"):
             status = 200
-            payload = {"output_text": "OK", "usage": {"input_tokens": 10, "output_tokens": 2}}
+            payload = {"status": "completed", "output_text": "OK", "usage": {"input_tokens": 10, "output_tokens": 2}}
         elif self.path.endswith("/messages"):
             status = 200
             payload = {"content": [{"type": "text", "text": "OK"}],
@@ -151,7 +157,7 @@ try:
         )
         assert preflight.returncode == 0, (preflight.stdout, preflight.stderr)
         assert "Juflow DeepSeek fallback" in preflight.stdout, preflight.stdout
-        assert state["primary"] == 6, state
+        assert state["primary"] == 12, state
         assert state["juflow"] == 1, state
         mapping = dict(line.split("=", 1) for line in assignments.read_text(encoding="utf-8").splitlines())
         assert len(mapping) == 6, mapping
@@ -180,7 +186,7 @@ try:
         )
         assert recovery.returncode == 0, (recovery.stdout, recovery.stderr)
         assert "PREFLIGHT_PASS" in recovery.stdout, recovery.stdout
-        assert state["primary"] == 5 and state["juflow"] == 3, state
+        assert state["primary"] == 9 and state["juflow"] == 4, state
         assignments2 = dict(line.split("=", 1) for line in recovery_assignments.read_text(encoding="utf-8").splitlines())
         assert assignments2["AVALON_SEAT_2_MODEL"] == assignments2["AVALON_SEAT_6_MODEL"] == "deepseek-v4.1-flash", assignments2
         recovery_events = [json.loads(line) for line in recovery_audit.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -191,7 +197,7 @@ try:
         assert [a["provider"] for a in seat2["attempts"]] == ["opencode_go", "juflow"], seat2
         assert seat6["outcome"] == "success" and seat6["primary_circuit_open"] is True, seat6
         assert [a["provider"] for a in seat6["attempts"]] == ["juflow"], seat6
-        assert sum(e.get("requested_tool") == "propose_team" and e.get("provider") == "juflow" for e in calls2) == 1, calls2
+        assert sum(e.get("requested_tool") == "propose_team" and e.get("provider") == "juflow" for e in calls2) == 2, calls2
         print("PASS preflight recovers from DeepSeek 429 using Juflow, preserves audit and runs native tool probe")
 finally:
     server.shutdown()

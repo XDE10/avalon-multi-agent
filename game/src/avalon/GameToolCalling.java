@@ -25,27 +25,43 @@ final class GameToolCalling {
             default -> throw new IllegalArgumentException("Unsupported action: "+action);
         };
     }
+    static String actionDirective(String name) {
+        if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
+        return "本次行动必须通过请求中提供的唯一原生工具“"+name+"”提交。只调用该工具一次；不要用普通文本代替工具调用，也不要在普通文本中输出行动参数。";
+    }
+    static String retryDirective(String name,String constraint) {
+        if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
+        StringBuilder prompt=new StringBuilder("上一次未能得到符合要求的原生工具调用。请再次调用唯一允许的工具“"+name+"”，且只调用一次。");
+        if(constraint!=null && !constraint.isBlank())prompt.append(" 额外约束：").append(constraint.trim());
+        return prompt.toString();
+    }
+    private static LinkedHashMap<String,Object> ordered(Object... entries) {
+        if(entries.length%2!=0)throw new IllegalArgumentException("Key/value pairs required");
+        LinkedHashMap<String,Object> result=new LinkedHashMap<>();
+        for(int i=0;i<entries.length;i+=2)result.put((String)entries[i],entries[i+1]);
+        return result;
+    }
     private static Map<String,Object> parameters(String name) {
         if(!supported(name))throw new IllegalArgumentException("Unsupported tool");
         LinkedHashMap<String,Object> properties=new LinkedHashMap<>();
         ArrayList<String> required=new ArrayList<>();
         switch(name) {
             case PROPOSE,REVIEW -> {
-                properties.put("team",Map.of("type","array","items",Map.of("type","integer","minimum",1,"maximum",6),
+                properties.put("team",ordered("type","array",
+                    "items",ordered("type","integer","minimum",1,"maximum",6),
                     "minItems",2,"maxItems",4,"uniqueItems",true));
                 required.add("team");
-                if(REVIEW.equals(name))properties.put("reason",Map.of("type","string","description","简短公开理由"));
+                if(REVIEW.equals(name))properties.put("reason",ordered("type","string","description","简短公开理由"));
             }
-            case VOTE -> {properties.put("approve",Map.of("type","boolean"));required.add("approve");}
-            case QUEST -> {properties.put("fail",Map.of("type","boolean"));required.add("fail");}
+            case VOTE -> {properties.put("approve",ordered("type","boolean"));required.add("approve");}
+            case QUEST -> {properties.put("fail",ordered("type","boolean"));required.add("fail");}
             case ASSASSINATE -> {
-                properties.put("target",Map.of("type","integer","minimum",1,"maximum",6));required.add("target");
+                properties.put("target",ordered("type","integer","minimum",1,"maximum",6));required.add("target");
             }
             default -> throw new IllegalArgumentException("Unsupported tool");
         }
-        LinkedHashMap<String,Object> schema=new LinkedHashMap<>();
-        schema.put("type","object");schema.put("properties",properties);
-        schema.put("required",required);schema.put("additionalProperties",false);
+        LinkedHashMap<String,Object> schema=ordered("type","object","properties",properties,
+            "required",required,"additionalProperties",false);
         return schema;
     }
     private static String description(String name) {
@@ -62,16 +78,18 @@ final class GameToolCalling {
         Map<String,Object> schema=parameters(name);
         String desc=description(name);
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES) {
-            request.put("tools",List.of(Map.of("type","function","name",name,
+            request.put("tools",List.of(ordered("type","function","name",name,
                 "description",desc,"parameters",schema,"strict",false)));
-            request.put("tool_choice",Map.of("type","function","name",name));
+            request.put("tool_choice",ordered("type","function","name",name));
+            request.put("parallel_tool_calls",false);
         } else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES) {
-            request.put("tools",List.of(Map.of("name",name,"description",desc,"input_schema",schema)));
-            request.put("tool_choice",Map.of("type","tool","name",name));
+            request.put("tools",List.of(ordered("name",name,"description",desc,"input_schema",schema)));
+            request.put("tool_choice",ordered("type","tool","name",name,"disable_parallel_tool_use",true));
         } else {
-            request.put("tools",List.of(Map.of("type","function",
-                "function",Map.of("name",name,"description",desc,"parameters",schema))));
-            request.put("tool_choice",Map.of("type","function","function",Map.of("name",name)));
+            request.put("tools",List.of(ordered("type","function",
+                "function",ordered("name",name,"description",desc,"parameters",schema))));
+            request.put("tool_choice",ordered("type","function","function",ordered("name",name)));
+            request.put("parallel_tool_calls",false);
         }
     }
 
@@ -88,14 +106,20 @@ final class GameToolCalling {
         if(!supported(expectedName))return error("unsupported_tool");
         ArrayList<Map<?,?>> calls=new ArrayList<>();
         if(family==ModelGateway.ApiFamily.OPENAI_RESPONSES) {
+            if(!"completed".equals(data.get("status")))return error("invalid_response_status");
             if(data.get("output") instanceof List<?> output)for(Object part:output)
-                if(part instanceof Map<?,?> p && "function_call".equals(p.get("type")))calls.add(p);
+                if(part instanceof Map<?,?> p && "function_call".equals(p.get("type"))){
+                    if(!"completed".equals(p.get("status")))return error("incomplete_function_call");
+                    calls.add(p);
+                }
         } else if(family==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES) {
+            if(!"tool_use".equals(data.get("stop_reason")))return error("invalid_stop_reason");
             if(data.get("content") instanceof List<?> content)for(Object part:content)
                 if(part instanceof Map<?,?> p && "tool_use".equals(p.get("type")))calls.add(p);
         } else {
             if(data.get("choices") instanceof List<?> choices && choices.size()==1
                 && choices.get(0) instanceof Map<?,?> choice && choice.get("message") instanceof Map<?,?> msg) {
+                if(!"tool_calls".equals(choice.get("finish_reason")))return error("invalid_finish_reason");
                 if(msg.get("tool_calls") instanceof List<?> tools){
                     // Reject malformed or extra invocations rather than silently ignoring
                     // non-map entries that could hide additional tool actions.

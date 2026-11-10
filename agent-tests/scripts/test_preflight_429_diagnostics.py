@@ -20,8 +20,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         state["requests"] += 1
         index = state["requests"]
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
         scenario = state["scenario"]
+        headers = {}
 
         if scenario == "first_429" and index == 1:
             status = 429
@@ -41,19 +42,39 @@ class Handler(BaseHTTPRequestHandler):
         elif scenario == "candidate_400_then_success" and index == 1:
             status = 400
             payload = {"error": {"code": "unsupported_model", "type": "invalid_request"}}
-            headers = {}
         else:
             status = 200
-            if self.path.endswith("/responses"):
-                payload = {"output_text": "OK"}
-            elif self.path.endswith("/messages"):
-                payload = {"content": [{"type": "text", "text": "OK"}]}
+            if "tools" in request:
+                tool = request["tools"][0]
+                name = tool.get("name") or tool.get("function", {}).get("name")
+                args = {"team": [1, 2]}
+                if name == "review_team":
+                    args["reason"] = "依据公开讨论复核。"
+                if self.path.endswith("/responses"):
+                    payload = {"status": "completed", "output": [{
+                        "type": "function_call", "status": "completed", "name": name,
+                        "arguments": json.dumps(args), "call_id": "preflight-tool"
+                    }]}
+                elif self.path.endswith("/messages"):
+                    payload = {"stop_reason": "tool_use", "content": [{
+                        "type": "tool_use", "name": name, "input": args, "id": "preflight-tool"
+                    }]}
+                else:
+                    call = {"type": "function", "function": {
+                        "name": name, "arguments": json.dumps(args)
+                    }}
+                    payload = {"choices": [{"finish_reason": "tool_calls",
+                                            "message": {"tool_calls": [call]}}]}
             else:
-                payload = {"choices": [{"message": {"content": "OK"}}]}
-            # Seat 3 intentionally succeeds without usage in the second scenario.
-            if not (scenario == "missing_usage" and index == 3):
+                if self.path.endswith("/responses"):
+                    payload = {"status": "completed", "output_text": "OK"}
+                elif self.path.endswith("/messages"):
+                    payload = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "OK"}]}
+                else:
+                    payload = {"choices": [{"finish_reason": "stop", "message": {"content": "OK"}}]}
+            # Seat 3's text probe intentionally succeeds without usage in this scenario.
+            if not (scenario == "missing_usage" and index == 5):
                 payload["usage"] = {"input_tokens": 10, "output_tokens": 2}
-            headers = {}
 
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -66,7 +87,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *_):
         pass
-
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -104,7 +124,7 @@ try:
             assert proc.returncode == 3, (scenario, proc.returncode, proc.stdout, proc.stderr)
             events = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
             calls = [event for event in events if event.get("kind") == "model_call"]
-            expected_calls = 7 if scenario == "candidate_400_then_success" else 6
+            expected_calls = 13 if scenario == "candidate_400_then_success" else 11
             assert len(calls) == expected_calls, (scenario, len(calls), proc.stdout, proc.stderr)
             assert {event.get("seat") for event in calls} == set(range(1, 7)), calls
             assert state["requests"] == expected_calls, (scenario, state["requests"])
@@ -120,7 +140,7 @@ try:
                 assert diagnostics["retry-after"] == "17", diagnostics
                 assert diagnostics["x-ratelimit-remaining-requests"] == "0", diagnostics
                 assert diagnostics["x-ratelimit-remaining-tokens"] == "1024", diagnostics
-                assert sum(event["outcome"] == "success" for event in calls) == 5, calls
+                assert sum(event["outcome"] == "success" for event in calls) == 10, calls
                 summary, report = analyze(audit)
                 assert summary["preflight_usage_unknown_attempts"] == 1, summary
                 assert summary["preflight_nominal_estimated_usd"] > 0, summary
@@ -129,8 +149,8 @@ try:
                 print("PASS preflight continues all seats after unknown-usage 429; captures safe rate-limit diagnostics and accounts for preflight usage")
             elif scenario == "candidate_400_then_success":
                 seat1 = [event for event in calls if event["seat"] == 1]
-                assert [event["model"] for event in seat1] == ["gpt-6-luna", "gpt-5.4-nano"], seat1
-                assert [event["outcome"] for event in seat1] == ["http_400", "success"], seat1
+                assert [event["model"] for event in seat1] == ["gpt-6-luna", "gpt-5.4-nano", "gpt-5.4-nano"], seat1
+                assert [event["outcome"] for event in seat1] == ["http_400", "success", "success"], seat1
                 assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
                 assert not assignments.exists(), "unsafe partial assignments must not be persisted"
                 summary, report = analyze(audit)
@@ -142,7 +162,7 @@ try:
                 seat3 = next(event for event in calls if event["seat"] == 3)
                 assert seat3["outcome"] == "success" and seat3["usage_complete"] is False, seat3
                 assert "usage_unknown_after_success" in proc.stderr, proc.stderr
-                assert sum(event["outcome"] == "success" for event in calls) == 6, calls
+                assert sum(event["outcome"] == "success" for event in calls) == 11, calls
                 summary, report = analyze(audit)
                 assert summary["preflight_usage_unknown_attempts"] == 1, summary
                 assert summary["nominal_cost_is_lower_bound"] is True, summary
