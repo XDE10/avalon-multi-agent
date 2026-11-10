@@ -41,10 +41,10 @@ final class PublicMemory {
             if(recent.length()+line.length()>recentBudget)break;
             recent.insert(0,line);covered++;
         }
-        String compact="公开记录过长，采用无推测的确定性摘录；总事件数="+events.size()+"，最近完整事件="+covered+"。"+
-            "旧记录的逐字内容未全部进入此次请求，不能据此断言其不存在。\n"+
+        String compact="公开记录过长，采用无推测的确定性摘录；旧记录的逐字内容未全部进入此次请求，不能据此断言其不存在。\n"+
             "较早重要公开事实（可能与最近记录重叠）：\n"+String.join("\n",keptCritical)+
-            "\n最近公开记录（逐字、时间顺序）：\n"+recent;
+            "\n最近公开记录（逐字、时间顺序）：\n"+recent+
+            "（摘录统计：总事件数="+events.size()+"，最近完整事件="+covered+"）";
         // The header is known to fit the reserved allowance; protect the latest event if a huge identifier sneaks in.
         return compact.length()<=maxChars?compact:compact.substring(compact.length()-maxChars);
     }
@@ -79,11 +79,11 @@ final class SpeechGuard {
 
     private SpeechGuard() {}
 
-    /** Raw model text is longer than a bubble allows (before any truncation). */
+    /** Cleaned model text (after stripping <think>, code fences, and speaker prefixes) is longer than a bubble allows. */
     static boolean tooLong(String raw) {
         if (raw == null) return false;
-        String t = raw.replaceAll("\\s+", "");
-        return t.length() > SPEECH_MAX;
+        String stripped = stripFormatting(raw).replaceAll("\\s+", "");
+        return stripped.length() > SPEECH_MAX;
     }
     /** Reads like a written report rather than table talk. */
     static boolean tooFormal(String s) {
@@ -101,7 +101,7 @@ final class SpeechGuard {
         return cut.length() > SPEECH_MAX ? cut.substring(0, SPEECH_MAX - 1) + "。" : cut;
     }
 
-    static String sanitize(int seat, String raw) {
+    static String stripFormatting(String raw) {
         if (raw == null) return "";
         String text = THINK_BLOCK.matcher(raw).replaceAll(" ").strip();
         int openThink = text.toLowerCase(Locale.ROOT).indexOf("<think>");
@@ -119,6 +119,11 @@ final class SpeechGuard {
             text = text.substring(1, text.length() - 1).strip();
         }
         text = SPEAKER_PREFIX.matcher(text).replaceFirst("").strip();
+        return text;
+    }
+
+    static String sanitize(int seat, String raw) {
+        String text = stripFormatting(raw);
         if (text.isEmpty()) return "";
 
         if (text.startsWith("{") && text.endsWith("}")) return "";
@@ -157,6 +162,10 @@ final class SpeechGuard {
             if (!text.isEmpty() && "。！？!?…".indexOf(text.charAt(text.length() - 1)) < 0) {
                 text = text.substring(0, Math.min(SPEECH_MAX - 1, text.length())) + "。";
             }
+            text = balancePair(text, '“', '”');
+            text = balancePair(text, '『', '』');
+            text = balancePair(text, '「', '」');
+            text = balancePair(text, '（', '）');
         }
         return text;
     }
@@ -241,7 +250,7 @@ final class SpeechGuard {
             if (c == open) opens++;
             else if (c == close) closes++;
         }
-        if (opens > closes && text.length() < 160) {
+        if (opens > closes && text.length() < SPEECH_MAX) {
             return text + close;
         }
         return text;

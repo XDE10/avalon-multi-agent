@@ -122,36 +122,63 @@ public final class Game {
         if(text.isBlank())text=s.strip();
         if(text.length()>SpeechGuard.SPEECH_MAX) text=text.substring(0,SpeechGuard.SPEECH_MAX);
         messages.add(Map.of("seat",sid,"name",name(sid),"text",text,"id",++messageCount));
-        ledger.claim(round,attempt,sid,text);
-        publicVoteStances.put(sid,SpeechFactVerifier.statedVote(text));
+        if("DISCUSSION".equals(phase)){
+            ledger.claim(round,attempt,sid,text);
+            publicVoteStances.put(sid,SpeechFactVerifier.statedVote(text));
+        }
         List<String> contradictions=SpeechFactVerifier.contradictions(text,ledger);
         if(!contradictions.isEmpty())AuditLog.record(Map.of("kind","public_fact_conflict","seat",sid,"round",round,"attempt",attempt,"details",contradictions));
         lastSpeaker=sid;
         notice("#"+sid+" "+name(sid)+"："+text);
         if("DISCUSSION".equals(phase) && "MAIN".equals(speakingStage)){
             spokeThisNomination.add(sid);
-            int named=calledOutSeat(text,sid);
-            // Only someone who already spoke needs a reply turn; others answer in their own turn.
-            if(named>0 && spokeThisNomination.contains(named) && !replyTriggers.containsKey(named))
-                replyTriggers.put(named,"#"+sid+" "+name(sid)+"："+text);
+            for(int named:calledOutSeats(text,sid)){
+                // Only someone who already spoke needs a reply turn; others answer in their own turn.
+                if(named>0 && spokeThisNomination.contains(named) && !replyTriggers.containsKey(named))
+                    replyTriggers.put(named,"#"+sid+" "+name(sid)+"："+text);
+            }
         }
         syncEvidence();
     }
     private static final java.util.regex.Pattern CALL_OUT=java.util.regex.Pattern.compile(
         "[？?]|吗|凭啥|为啥|为什么|咋|怎么|解释|说清楚|怀疑|可疑|不信|有问题|不对劲|对不上|坏人|是坏|踩");
+    private static List<Integer> seatsInText(String segment,int speaker){
+        record Hit(int id,int pos){}
+        List<Hit> hits=new ArrayList<>();
+        for(int id=1;id<=6;id++){
+            if(id==speaker)continue;
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("#"+id+"(?![0-9])|"+NAMES[id]).matcher(segment);
+            if(m.find())hits.add(new Hit(id,m.start()));
+        }
+        hits.sort(Comparator.comparingInt(Hit::pos));
+        List<Integer> out=new ArrayList<>();
+        for(Hit h:hits)out.add(h.id());
+        return out;
+    }
+    static List<Integer> calledOutSeats(String text,int speaker){
+        if(text==null || !CALL_OUT.matcher(text).find())return List.of();
+        String[] clauses=text.split("(?<=[。！？!?；;，,\\n])");
+        LinkedHashSet<Integer> result=new LinkedHashSet<>();
+        for(int i=0;i<clauses.length;i++){
+            if(!CALL_OUT.matcher(clauses[i]).find())continue;
+            List<Integer> inClause=seatsInText(clauses[i],speaker);
+            if(!inClause.isEmpty()){
+                result.addAll(inClause);
+            }else if(i>0){
+                List<Integer> prev=seatsInText(clauses[i-1],speaker);
+                if(!prev.isEmpty())result.add(prev.get(prev.size()-1));
+            }
+        }
+        if(result.isEmpty())result.addAll(seatsInText(text,speaker));
+        return new ArrayList<>(result);
+    }
     /**
-     * The first seat named ("#n" or by name) in a speech that questions or accuses someone;
+     * The primary seat named ("#n" or by name) in a speech clause that questions or accuses someone;
      * 0 when the speech only lists names. Mirrors a table where the person called out answers.
      */
     static int calledOutSeat(String text,int speaker){
-        if(text==null || !CALL_OUT.matcher(text).find())return 0;
-        int best=0,bestAt=Integer.MAX_VALUE;
-        for(int id=1;id<=6;id++){
-            if(id==speaker)continue;
-            java.util.regex.Matcher m=java.util.regex.Pattern.compile("#"+id+"(?![0-9])|"+NAMES[id]).matcher(text);
-            if(m.find() && m.start()<bestAt){bestAt=m.start();best=id;}
-        }
-        return best;
+        List<Integer> seats=calledOutSeats(text,speaker);
+        return seats.isEmpty()?0:seats.get(0);
     }
     private Map<String,Object> ok(){Map<String,Object> snapshot=state();publishedState=snapshot;return Map.of("ok",true,"state",snapshot);}
     private Map<String,Object> err(String message){Map<String,Object> snapshot=state();publishedState=snapshot;return Map.of("ok",false,"error",message,"state",snapshot);}
@@ -219,8 +246,7 @@ public final class Game {
         evilTalkQueue.clear();evilTalkIndex=0;
         int morgana=seatWithRole("MORGANA"),assassin=seatWithRole("ASSASSIN");
         evilTalkQueue.add(morgana);
-        // A human assassin simply decides after hearing Morgana; an AI assassin thinks aloud first.
-        if(assassin!=HUMAN)evilTalkQueue.add(assassin);
+        evilTalkQueue.add(assassin);
         notice("正义完成三项任务。邪恶阵营亮明身份："+seatText(morgana)+"（莫甘娜）、"+seatText(assassin)
             +"（刺客）。他们会先公开商量谁是梅林，正义玩家请保持沉默。");
     }
@@ -421,7 +447,9 @@ public final class Game {
                     team=nextTeam;
                     ledger.proposal(round,attempt,HUMAN,team,revised);
                     if(revised)proposalRevisions++;
-                    notice("队长"+seatText(HUMAN)+(revised?"修改提名：":"初步提名：")+teamText(team)+"。");
+                    String reason=SpeechGuard.sanitize(HUMAN,p.getOrDefault("reason",""));
+                    String because=revised && !reason.isBlank() && SpeechGuard.isCompleteAndValid(reason)?"理由："+reason:"";
+                    notice("队长"+seatText(HUMAN)+(revised?"修改提名：":"初步提名：")+teamText(team)+"。"+because);
                     syncEvidence();
                     yield ok();
                 }
@@ -448,11 +476,26 @@ public final class Game {
                             "changed",!candidate.equals(original),"from",original,"to",List.copyOf(team),
                             "reason_given",!review.reason().isBlank()));
                     }else{
-                        // A human leader may optionally state a public reason when opening the vote.
+                        // A human leader may optionally revise the team and state a public reason in one step when opening the vote.
                         String reason=SpeechGuard.sanitize(HUMAN,p.getOrDefault("reason",""));
-                        ledger.confirmed(round,attempt,leader,team);
-                        if(!reason.isBlank() && SpeechGuard.isCompleteAndValid(reason))
-                            notice("队长"+seatText(HUMAN)+"确认名单："+teamText(team)+"。理由："+reason);
+                        String because=!reason.isBlank() && SpeechGuard.isCompleteAndValid(reason)?"理由："+reason:"";
+                        String rawTeam=p.getOrDefault("team","").strip();
+                        if(!rawTeam.isEmpty()){
+                            List<Integer> nextTeam=parseTeam(rawTeam);
+                            if(!new HashSet<>(nextTeam).equals(new HashSet<>(team))){
+                                team=nextTeam;
+                                proposalRevisions++;
+                                ledger.proposal(round,attempt,HUMAN,team,true);
+                                notice("队长"+seatText(HUMAN)+"听取讨论后修订队伍："+teamText(team)+"。"+because);
+                            }else{
+                                ledger.confirmed(round,attempt,leader,team);
+                                if(!because.isEmpty())notice("队长"+seatText(HUMAN)+"确认名单："+teamText(team)+"。"+because);
+                            }
+                        }else{
+                            ledger.confirmed(round,attempt,leader,team);
+                            if(!because.isEmpty())
+                                notice("队长"+seatText(HUMAN)+"确认名单："+teamText(team)+"。"+because);
+                        }
                     }
                     proposalFinalized=true;
                     syncEvidence();

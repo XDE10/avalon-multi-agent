@@ -184,5 +184,6 @@ public final class EngineTests {
         double seconds=(System.nanoTime()-start)/1e9;
         System.out.printf(Locale.ROOT,"PASS: %d simulated complete games, %d assertions, max %d steps, %.2fs%n",count,assertions,maxSteps,seconds);
         System.out.println("Human role coverage: "+roleFrequency);
+        System.out.flush(); System.err.flush(); System.exit(0);
     }
 }

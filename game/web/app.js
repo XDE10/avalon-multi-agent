@@ -20,6 +20,7 @@ let currentPhaseKey="", speechDraft="", speechFoldOpen=false, pickListOpen=false
 let pendingSpeakerId=0, speechCueSeat=0, speechCueTimer=null, questChoice=null, assassinTarget=0;
 
 let reasonDraft='';
+let autoPlayRun=0;
 // Like a real table: AI turns flow on their own and stop when it is your turn.
 let autoAdvance=(()=>{try{return localStorage.getItem('avalon.autoAdvance')!=='0';}catch{return true;}})();
 let state=null,busy=false,selected=new Set(),toastId=null,activeModal='',lastModalPhase='',fullLog=false,autoSpeaking=false,voteChoice=null,logFilter="ALL";
@@ -47,6 +48,338 @@ function notice(msg){
   const e=$('#toast');e.textContent=msg;e.classList.add('show');clearTimeout(toastId);
   toastId=setTimeout(()=>e.classList.remove('show'),3400);
 }
+
+/**
+ * TypewriterEngine - High-fidelity streaming typewriter engine (F11, F14)
+ * Supports atomic player tags, cadence pauses, decoupled blinking caret, fast-forward, and reduced-motion bypass.
+ */
+class TypewriterEngine {
+  constructor(options = {}) {
+    this.activeSession = null;
+    this.defaultSpeed = options.speed || 1.0;
+  }
+
+  isReducedMotion() {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    try {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      return false;
+    }
+  }
+
+  escapeHtml(str) {
+    if (!str) return '';
+    return str.replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;');
+  }
+
+  formatPlayerTags(text) {
+    if (!text) return '';
+    if (/<span\b/i.test(text)) return text;
+    return text.replace(/(#([1-6])(?:\s*(?:张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇))?)/g, (match, full, seat) => {
+      return `<span class="player-tag" data-seat="${seat}">${full}</span>`;
+    });
+  }
+
+  tokenize(text) {
+    if (!text) return [];
+    const regex = /<span\b[^>]*>.*?<\/span>|<[^>]+>|&[a-zA-Z0-9#]+;|#[1-6](?:\s*(?:张仁祥|赵康|赵晨兴|秦鉴|乔孟龙|朱泰宇))?|[1-6]号(?:位)?|#\d+|……|\.{3,}|…|[，、；;：:]|[。.]|[！？!?]+|[———–]+|[a-zA-Z0-9_]+|\s+|[\s\S]/gu;
+    return text.match(regex) || [];
+  }
+
+  getCadenceDelay(token, options = {}) {
+    if (options.reducedMotion || this.isReducedMotion()) return 0;
+    const speed = (options.speedMultiplier || 1.0) * this.defaultSpeed;
+
+    if (/^……|^\.{3,}|^…/.test(token)) return Math.round(360 / speed);
+    if (/^[。.]/.test(token)) return Math.round(290 / speed);
+    if (/^[！？!?]/.test(token)) return Math.round(290 / speed);
+    if (/^[，、；;：:]/.test(token)) return Math.round(140 / speed);
+    if (/^[———–]/.test(token)) return Math.round(200 / speed);
+    if (/^<[^>]+>/.test(token)) return Math.round(10 / speed);
+    if (/^\s+$/.test(token)) return Math.round(12 / speed);
+    if (/^#[1-6]|^[1-6]号/.test(token)) return Math.round(35 / speed);
+    const base = 26 + Math.floor(Math.random() * 15);
+    return Math.round(base / speed);
+  }
+
+  abort() {
+    if (this.activeSession) {
+      const session = this.activeSession;
+      if (session.timer) clearTimeout(session.timer);
+      session.active = false;
+      if (session.caretEl) session.caretEl.remove();
+      session.resolve({ completed: false, aborted: true });
+      this.activeSession = null;
+    }
+  }
+
+  fastForward() {
+    if (this.activeSession && this.activeSession.active) {
+      const session = this.activeSession;
+      if (session.timer) clearTimeout(session.timer);
+      session.active = false;
+      session.contentEl.innerHTML = session.fullHtml;
+      if (session.caretEl) session.caretEl.remove();
+      session.resolve({ completed: true, fastForwarded: true });
+      if (session.options.onComplete) session.options.onComplete();
+      this.activeSession = null;
+      return true;
+    }
+    return false;
+  }
+
+  streamText(element, text, options = {}) {
+    this.abort();
+
+    const escaped = options.raw ? text : this.escapeHtml(text);
+    const formatted = options.highlightTags !== false ? this.formatPlayerTags(escaped) : escaped;
+    const tokens = this.tokenize(formatted);
+    const reducedMotion = options.reducedMotion !== undefined ? options.reducedMotion : this.isReducedMotion();
+
+    if (reducedMotion || options.instant) {
+      element.innerHTML = `<span class="typewriter-content">${formatted}</span>`;
+      if (options.onComplete) options.onComplete();
+      return Promise.resolve({ completed: true, fastForwarded: false, instant: true });
+    }
+
+    return new Promise(resolve => {
+      const showCaret = options.showCaret !== false;
+      element.innerHTML = '<span class="typewriter-content"></span>' + (showCaret ? '<span class="typewriter-caret" aria-hidden="true"></span>' : '');
+      const contentEl = element.querySelector('.typewriter-content') || element;
+      const caretEl = showCaret ? element.querySelector('.typewriter-caret') : null;
+
+      const session = {
+        element,
+        contentEl,
+        caretEl,
+        tokens,
+        fullHtml: formatted,
+        index: 0,
+        accumulated: '',
+        timer: null,
+        active: true,
+        resolve,
+        options
+      };
+      this.activeSession = session;
+
+      const step = () => {
+        if (!session.active) return;
+
+        if (session.index >= session.tokens.length) {
+          contentEl.innerHTML = session.accumulated;
+          if (caretEl && !options.keepCaret) caretEl.remove();
+          session.active = false;
+          this.activeSession = null;
+          if (options.onComplete) options.onComplete();
+          resolve({ completed: true, fastForwarded: false });
+          return;
+        }
+
+        const token = session.tokens[session.index++];
+        session.accumulated += token;
+        contentEl.innerHTML = session.accumulated;
+
+        if (options.onChar) options.onChar(token, session.index);
+
+        const delay = this.getCadenceDelay(token, options);
+        session.timer = setTimeout(step, delay);
+      };
+
+      step();
+    });
+  }
+}
+
+/**
+ * SpeechBubbleManager - Round Table Speech Bubble Lifecycle Manager (F10, F12, F13, F14)
+ * Coordinates mounting over seats, speaking aura pulses, typewriter streaming, adaptive hold, and fadeout.
+ */
+const SpeechBubbleManager = {
+  activeBubble: null,
+  activeSeat: 0,
+  holdTimer: null,
+  fadeTimer: null,
+  currentPromise: null,
+  currentResolver: null,
+  isTyping: false,
+  typewriter: new TypewriterEngine(),
+
+  showSpeech(seat, text, options = {}) {
+    this.clear();
+    const stage = $('#stage');
+    if (!stage) return Promise.resolve({ skipped: true });
+
+    const seatNum = Number(seat);
+    const isHuman = seatNum === 1;
+
+    let bubble;
+    if (isHuman) {
+      bubble = $('#self-speech-bubble');
+      if (!bubble) {
+        bubble = node('div', { id: 'self-speech-bubble', class: 'table-speech-bubble seat-1', 'data-seat': '1', role: 'status', 'aria-live': 'polite' });
+        const layer = $('#speech-bubble-layer') || stage;
+        layer.append(bubble);
+      }
+      bubble.hidden = false;
+      bubble.className = 'table-speech-bubble seat-1 typing';
+    } else {
+      const layer = $('#speech-bubble-layer') || stage;
+      bubble = node('div', {
+        class: `table-speech-bubble seat-${seatNum} typing`,
+        'data-seat': String(seatNum),
+        role: 'status',
+        'aria-live': 'polite'
+      });
+      layer.append(bubble);
+    }
+
+    const textEl = node('div', { class: 'speech-bubble-inner' });
+    bubble.replaceChildren(textEl);
+
+    // Make visible
+    bubble.classList.remove('fade-out');
+    bubble.classList.add('visible');
+
+    // Activate speaking aura on seat marker
+    this.activeBubble = bubble;
+    this.activeSeat = seatNum;
+    this.isTyping = true;
+    speechCueSeat = seatNum;
+    renderActorState();
+
+    // Click handler for fast-forward
+    bubble.onclick = (e) => {
+      e.stopPropagation();
+      this.fastForward();
+    };
+
+    this.currentPromise = new Promise(resolve => {
+      this.currentResolver = resolve;
+
+      this.typewriter.streamText(textEl, text, {
+        ...options,
+        onComplete: () => {
+          this.isTyping = false;
+          if (this.activeBubble) this.activeBubble.classList.remove('typing');
+          const contentLen = (text || '').length;
+          const holdMs = Math.min(3800, Math.max(1400, 1200 + contentLen * 16));
+          this.holdTimer = setTimeout(() => {
+            this.holdTimer = null;
+            this.fadeOut();
+          }, holdMs);
+        }
+      });
+    });
+
+    return this.currentPromise;
+  },
+
+  show(seat, text, options = {}) {
+    return this.showSpeech(seat, text, options);
+  },
+
+  fastForward() {
+    if (this.isTyping) {
+      this.typewriter.fastForward();
+    } else if (this.holdTimer) {
+      clearTimeout(this.holdTimer);
+      this.holdTimer = null;
+      this.fadeOut();
+    }
+  },
+
+  fadeOut() {
+    if (this.fadeTimer) {
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const b = this.activeBubble;
+    if (b) {
+      b.classList.remove('visible', 'typing');
+      b.classList.add('fade-out');
+      const isReduced = this.typewriter.isReducedMotion();
+      const fadeDuration = isReduced ? 0 : 250;
+      this.fadeTimer = setTimeout(() => {
+        this.fadeTimer = null;
+        if (b.id === 'self-speech-bubble') {
+          b.hidden = true;
+          b.classList.remove('fade-out');
+          b.replaceChildren();
+        } else if (b.parentNode) {
+          b.remove();
+        }
+        if (this.activeBubble === b) {
+          this.activeBubble = null;
+          this.activeSeat = 0;
+        }
+        speechCueSeat = 0;
+        renderActorState();
+        if (this.currentResolver) {
+          const res = this.currentResolver;
+          this.currentResolver = null;
+          this.currentPromise = null;
+          res({ completed: true });
+        }
+      }, fadeDuration);
+    } else {
+      speechCueSeat = 0;
+      renderActorState();
+      if (this.currentResolver) {
+        const res = this.currentResolver;
+        this.currentResolver = null;
+        this.currentPromise = null;
+        res({ completed: true });
+      }
+    }
+  },
+
+  clear() {
+    if (this.holdTimer) {
+      clearTimeout(this.holdTimer);
+      this.holdTimer = null;
+    }
+    if (this.fadeTimer) {
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    this.typewriter.abort();
+    this.isTyping = false;
+    if (this.activeBubble) {
+      const b = this.activeBubble;
+      if (b.id === 'self-speech-bubble') {
+        b.hidden = true;
+        b.classList.remove('visible', 'fade-out', 'typing');
+        b.replaceChildren();
+      } else if (b.parentNode) {
+        b.remove();
+      }
+      this.activeBubble = null;
+    }
+    this.activeSeat = 0;
+    speechCueSeat = 0;
+    renderActorState();
+    if (this.currentResolver) {
+      const res = this.currentResolver;
+      this.currentResolver = null;
+      this.currentPromise = null;
+      res({ completed: false, cleared: true });
+    }
+  },
+
+  awaitCurrent() {
+    return this.currentPromise || Promise.resolve({ idle: true });
+  },
+
+  isBusy() {
+    return Boolean(this.activeBubble || this.isTyping || this.holdTimer);
+  }
+};
+
 function humanCanPick(){
   return state?.phase==='DISCUSSION'&&state.leader===1&&(state.awaitingProposal||state.speakingStage==='DONE');
 }
@@ -60,8 +393,9 @@ async function action(type,data={}){
   if(busy)return false;
   busy=true;
   if(type==='NEXT_SPEAKER'||type==='CONTINUE'&&state?.phase==='ASSASSINATE') {
-    pendingSpeakerId=type==='CONTINUE'?Number(state?.assassinSeat||0):Number(state?.nextSpeaker||0);
+    pendingSpeakerId=(type==='CONTINUE'&&Number(state?.speakingRemaining||0)===0)?Number(state?.assassinSeat||0):Number(state?.nextSpeaker||0);
     speechCueSeat=0;
+    SpeechBubbleManager.clear();
     renderActorState();
     // Let the browser paint the thinking bubbles before an LLM request begins.
     await new Promise(resolve=>requestAnimationFrame(resolve));
@@ -76,18 +410,29 @@ async function action(type,data={}){
     // The completed speaker must never continue to override the NEXT turn label.
     if(type==='NEXT_SPEAKER'){
       pendingSpeakerId=0;
-      speechCueSeat=Number(state?.lastSpeaker||0);
       clearTimeout(speechCueTimer);
-      const completedSeat=speechCueSeat;
-      speechCueTimer=setTimeout(()=>{if(speechCueSeat===completedSeat){speechCueSeat=0;renderActorState();}},1900);
+      const speakerId=Number(state?.lastSpeaker||0);
+      const lastMsg=state?.messages?.[state.messages.length-1];
+      if(speakerId && lastMsg && lastMsg.seat===speakerId){
+        SpeechBubbleManager.showSpeech(speakerId, lastMsg.text);
+      }
     }
     // Draw and reveal identity should open their new modal even if old one was open.
-    if(type==='START'||type==='DRAW'||type==='RESTART'){lastModalPhase='';voteChoice=null;autoSpeaking=false;privacyHidden=type!=='DRAW';speechCueSeat=0;pendingSpeakerId=0;}
+    if(type==='START'||type==='DRAW'||type==='RESTART'){
+      lastModalPhase='';voteChoice=null;autoSpeaking=false;privacyHidden=type!=='DRAW';
+      SpeechBubbleManager.clear();speechCueSeat=0;pendingSpeakerId=0;
+    }
     if(type==='VOTE')voteChoice=null;
     if(type==='MISSION')questChoice=null;
     if(type==='ASSASSINATE')assassinTarget=0;
     if(type==='CONTINUE')closeModal();
     if(type==='SAY'||type==='PASS'){speechDraft='';speechFoldOpen=false;}
+    if(type==='SAY'){
+      const lastMsg=state?.messages?.[state.messages.length-1];
+      if(lastMsg && lastMsg.seat===1){
+        SpeechBubbleManager.showSpeech(1, lastMsg.text);
+      }
+    }
     if(type==='OPEN_VOTE')reasonDraft='';
     render();
     if(type!=='NEXT_SPEAKER')maybeAutoPlay();
@@ -101,7 +446,7 @@ function aiTurnPending(){
 }
 function maybeAutoPlay(){
   if(!autoAdvance||autoSpeaking||!aiTurnPending())return;
-  setTimeout(()=>{if(!busy&&!autoSpeaking&&aiTurnPending())startAutoPlay();},700);
+  setTimeout(()=>{if(autoAdvance&&!busy&&!autoSpeaking&&aiTurnPending())startAutoPlay();},700);
 }
 function setAutoAdvance(on){
   autoAdvance=on;try{localStorage.setItem('avalon.autoAdvance',on?'1':'0');}catch{}
@@ -113,14 +458,20 @@ async function playSequentially(){
   await startAutoPlay();
 }
 async function startAutoPlay(){
-  if(autoSpeaking)return;
+  if(autoSpeaking||busy||!aiTurnPending())return;
+  const run=++autoPlayRun;
+  const isCurrent=()=>autoSpeaking&&autoPlayRun===run;
   autoSpeaking=true;render();
-  while(autoSpeaking && ['DISCUSSION','ASSASSINATE'].includes(state?.phase) && Number(state.speakingRemaining)>0 && !state.humanTurn){
-    if(!(await action('NEXT_SPEAKER')))break;
-    if(!autoSpeaking)break;
-    await new Promise(resolve=>setTimeout(resolve,800));
+  if(SpeechBubbleManager.isBusy()){
+    await SpeechBubbleManager.awaitCurrent();
   }
-  autoSpeaking=false;render();
+  while(isCurrent()&&aiTurnPending()){
+    if(!(await action('NEXT_SPEAKER'))||!isCurrent())break;
+    await SpeechBubbleManager.awaitCurrent();
+    if(!isCurrent())break;
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  if(autoPlayRun===run){autoSpeaking=false;render();}
 }
 function renderActorState(){
   const discussion=['DISCUSSION','ASSASSINATE'].includes(state?.phase);
@@ -358,7 +709,15 @@ function renderAction(){
       reason.addEventListener('input',()=>{reasonDraft=reason.value;});
       panel.append(reason);
       const changed=[...selected].sort((a,b)=>a-b).join(',')!==[...(state.team||[])].sort((a,b)=>a-b).join(',');
-      if(changed && selected.size===state.teamSize)appendButton(panel,'改成这支队伍',()=>submitTeam(),{class:'subtle block'});
+      if(changed && selected.size===state.teamSize){
+        appendButton(panel,'改成这支队伍',()=>submitTeam(),{class:'subtle block'});
+        appendButton(panel,'确认修改并进入公投',()=>{
+          autoSpeaking=false;
+          const payload={team:[...selected].sort((a,b)=>a-b).join(',')};
+          if(reasonDraft.trim())payload.reason=reasonDraft.trim();
+          action('OPEN_VOTE',payload);
+        },{class:'primary block'});
+      }
       if(!changed)appendButton(panel,'进入公投',()=>{autoSpeaking=false;action('OPEN_VOTE',reasonDraft.trim()?{reason:reasonDraft.trim()}:{});},{class:'primary block'});
     }else{
       panel.append(node('div',{class:'discussion-complete',text:'大家都说完了，队长会复核名单。'}));
@@ -477,7 +836,7 @@ function appendTeamPicker(panel){
   pickList.append(grid);panel.append(pickList);
 }
 function togglePick(id){
-  if(state?.phase==='ASSASSINATE'&&state.selfRole==='ASSASSIN'){
+  if(state?.phase==='ASSASSINATE'&&state.selfRole==='ASSASSIN'&&Number(state.speakingRemaining||0)===0){
     if(id!==1 && !(state.knownAllySeats||[]).includes(id)){
       assassinTarget=id;renderAction();renderActorState();
     }
@@ -615,7 +974,7 @@ function render(){
     marker.title=player.name+(player.personaTitle?' · '+player.personaTitle:'');
     marker.classList.toggle('selected',state.phase==='DISCUSSION'&&state.leader===1&&selected.has(id));
     marker.disabled=!(humanCanPick()||
-      (state.phase==='ASSASSINATE'&&state.selfRole==='ASSASSIN'&&id!==1&&!(state.knownAllySeats||[]).includes(id)));
+      (state.phase==='ASSASSINATE'&&state.selfRole==='ASSASSIN'&&Number(state.speakingRemaining||0)===0&&id!==1&&!(state.knownAllySeats||[]).includes(id)));
   }
   const humanVote=$('#self-vote-badge');
   if(humanVote){const visible=state.phase==='VOTE_REVEAL'&&Object.hasOwn(state.votes||{},'1');

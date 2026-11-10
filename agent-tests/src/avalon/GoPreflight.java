@@ -69,18 +69,20 @@ public final class GoPreflight {
             String primary=candidates.get(0);
             for(String candidate:candidates) {
                 if(seat==4 && isFreeModel(candidate)) {
-                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid glm-5.3.%n",candidate);
+                    System.err.printf("FAIL seat 4: free model %s is disabled; use paid glm-5.3-flash.%n",candidate);
                     break;
                 }
                 if(!candidate.equals(primary) && !isFreeModel(candidate) && !paidFallbackAllowed()) {
                     System.err.printf("SKIP seat %d paid fallback %s: set AVALON_ALLOW_PAID_MODEL_FALLBACK=1 to opt in%n",seat,candidate);
                     continue;
                 }
-                // Explicit exception requested by user: seats #2 and #6 may both
-                // use DeepSeek V4.1 Flash. No other duplicated model is allowed.
+                // Explicit exceptions requested by user: seats #2 and #6 share DeepSeek V4.1 Flash,
+                // and seats #3 and #4 share GLM-5.3-Flash. No other duplicated model is allowed.
                 boolean sharedDeepSeek = seat==6 && candidate.equals("deepseek-v4.1-flash") &&
                     candidate.equals(chosen.get(2));
-                if(used.contains(candidate) && !sharedDeepSeek) {
+                boolean sharedGlm = seat==4 && candidate.equals("glm-5.3-flash") &&
+                    candidate.equals(chosen.get(3));
+                if(used.contains(candidate) && !sharedDeepSeek && !sharedGlm) {
                     System.err.printf("SKIP seat %d alternative %s: already used by another seat%n",seat,candidate);
                     continue;
                 }

@@ -44,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"error": {"code": "unsupported_model", "type": "invalid_request"}}
         else:
             status = 200
-            if "tools" in request:
+            if "tools" in request and request.get("tool_choice") not in ("none", {"type": "none"}):
                 choice = request.get("tool_choice") or {}
                 name = choice.get("name") or choice.get("function", {}).get("name")
                 args = {"team": [1, 2]}

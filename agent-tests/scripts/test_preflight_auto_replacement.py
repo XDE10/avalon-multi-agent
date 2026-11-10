@@ -20,13 +20,15 @@ class Handler(BaseHTTPRequestHandler):
             family='messages'; prompt=req.get('messages',[{}])[-1].get('content','')
         else:
             family='chat'; prompt=req.get('messages',[{}])[-1].get('content','')
+        if isinstance(prompt,list):
+            prompt=''.join(b.get('text','') if isinstance(b,dict) else str(b) for b in prompt)
         if model == 'gpt-6-luna':
             status=400; resp={'error':{'type':'invalid_request','code':'unsupported_model'}}
         elif model=='mimo-v2.6-flash-free':
             status=200; resp={'choices':[]}
         else:
             status=200
-            if 'tools' in req:
+            if 'tools' in req and req.get('tool_choice') not in ('none', {'type': 'none'}):
                 choice=req.get('tool_choice') or {}
                 name=choice.get('name') or choice.get('function',{}).get('name')
                 size_match=re.search(r'恰好\s*(\d+)\s*位',prompt)
@@ -84,12 +86,12 @@ try:
         probe=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=str(ROOT),env=env,capture_output=True,text=True,timeout=30)
         assert probe.returncode==0,(probe.stdout,probe.stderr)
         mapping=dict(line.strip().split('=',1) for line in outfile.read_text().splitlines())
-        assert len(mapping)==6 and len(set(mapping.values()))==5,mapping
+        assert len(mapping)==6 and len(set(mapping.values()))==4,mapping
         assert mapping['AVALON_SEAT_2_MODEL']==mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
         assert mapping['AVALON_SEAT_1_MODEL']=='gpt-5.4-nano',mapping
-        assert mapping['AVALON_SEAT_4_MODEL']=='glm-5.3',mapping
+        assert mapping['AVALON_SEAT_3_MODEL']==mapping['AVALON_SEAT_4_MODEL']=='glm-5.3-flash',mapping
         assert mapping['AVALON_SEAT_6_MODEL']=='deepseek-v4.1-flash',mapping
-        assert 'gpt-6-luna' in seen and 'glm-5.3' in seen and 'gpt-5.4-nano' in seen,seen
+        assert 'gpt-6-luna' in seen and 'glm-5.3-flash' in seen and 'gpt-5.4-nano' in seen,seen
         assert 'mimo-v2.6-flash-free' not in seen and 'beam-free' not in seen,seen
         # Crucial: the separate JVM (real runner) receives the chosen models.
         env.update(mapping);env['AVALON_REAL_GAMES']='1'
@@ -99,8 +101,8 @@ try:
         events=[json.loads(row) for row in audit.read_text().splitlines()]
         rows=[e for e in events if e.get('kind')=='model_call' and e.get('game')==1]
         actual={e['seat']:e['model'] for e in rows}
-        assert len(actual)==6 and len(set(actual.values()))==5,actual
-        assert actual[1]=='gpt-5.4-nano' and actual[4]=='glm-5.3' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
+        assert len(actual)==6 and len(set(actual.values()))==4,actual
+        assert actual[1]=='gpt-5.4-nano' and actual[3]==actual[4]=='glm-5.3-flash' and actual[2]==actual[6]=='deepseek-v4.1-flash',actual
         # Without explicit opt-in, a paid backup must never be called.
         seen.clear()
         env_no_paid=dict(env)
@@ -115,8 +117,8 @@ try:
         assert probe_no_paid.returncode==0,(probe_no_paid.stdout,probe_no_paid.stderr)
         no_paid_mapping=dict(line.strip().split('=',1) for line in Path(env_no_paid['AVALON_EFFECTIVE_MODELS_FILE']).read_text().splitlines())
         assert no_paid_mapping['AVALON_SEAT_1_MODEL']=='beam-free',no_paid_mapping
-        assert no_paid_mapping['AVALON_SEAT_4_MODEL']=='glm-5.3',no_paid_mapping
-        assert 'gpt-5.4-nano' not in seen and 'glm-5.3' in seen,seen
+        assert no_paid_mapping['AVALON_SEAT_4_MODEL']=='glm-5.3-flash',no_paid_mapping
+        assert 'gpt-5.4-nano' not in seen and 'glm-5.3-flash' in seen,seen
         assert 'mimo-v2.6-flash-free' not in seen,seen
         print('PASS: paid fallback candidates remain opt-in; seat 4 paid primary is always allowed')
         print('PASS: seat 4 never downgrades to free MiMo/Beam; verified assignments reach the separate game JVM')

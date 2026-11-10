@@ -48,28 +48,36 @@ final class ModelGateway {
         if(tail.isEmpty())return user;
         return List.of(textBlock(user.substring(0,cut),true),textBlock(tail,false));
     }
+    /**
+     * Speech requests reuse the action tool block (tool calls disabled) so both request kinds
+     * share one cached prefix. Off for the legacy GLM direct route, whose tool_choice only
+     * accepts "auto"; AVALON_SPEECH_SHARED_TOOLS=0 disables it everywhere.
+     */
+    static boolean speechSharesToolPrefix(ProviderConfig provider){
+        if("0".equals(System.getenv().getOrDefault("AVALON_SPEECH_SHARED_TOOLS","1").trim()))return false;
+        return provider!=null && !"glm".equals(provider.id);
+    }
 
     // ---- Output budgets -------------------------------------------------------------
     // Reasoning models spend completion tokens on hidden reasoning before emitting the tool
-    // call or speech. A 640-token cap made GLM-5.3 and DeepSeek stop with finish_reason=length
+    // call or speech. A 640-token cap made GLM-5.x, DeepSeek and GPT-6 stop with finish_reason=length
     // and no output in live games, so they get a much larger ceiling. max_tokens is a cap,
     // not a charge: unused budget costs nothing.
     static final int MAX_OUTPUT_TOKENS_CAP=8192;
     static boolean reasoningModel(String model){
         String m=model==null?"":model.toLowerCase(Locale.ROOT);
-        if(m.contains("deepseek"))return true;
-        return m.startsWith("glm-5") && !m.contains("flash");
+        return m.contains("deepseek") || m.startsWith("glm-5") || m.startsWith("gpt-6") || m.startsWith("gpt-5");
     }
     static int outputBudget(String model,boolean go,ApiFamily route,int requested,boolean nativeTool){
         int budget=requested;
         if(go)budget=Math.max(budget,nativeTool?768:(route==ApiFamily.OPENAI_RESPONSES?512:384));
         if(reasoningModel(model)){
-            int toolFloor=boundedInt(System.getenv().getOrDefault("AVALON_REASONING_MIN_OUTPUT_TOKENS","2048"),2048,512,MAX_OUTPUT_TOKENS_CAP);
+            int toolFloor=boundedInt(System.getenv().getOrDefault("AVALON_REASONING_MIN_OUTPUT_TOKENS","3072"),3072,512,MAX_OUTPUT_TOKENS_CAP);
             if(model.toLowerCase(Locale.ROOT).contains("deepseek")){
                 String legacy=System.getenv("AVALON_DEEPSEEK_MIN_OUTPUT_TOKENS");
                 if(legacy!=null && !legacy.isBlank())toolFloor=Math.max(toolFloor,boundedInt(legacy,640,384,MAX_OUTPUT_TOKENS_CAP));
             }
-            budget=Math.max(budget,nativeTool?toolFloor:Math.max(1024,toolFloor*3/4));
+            budget=Math.max(budget,nativeTool?toolFloor:Math.max(1536,toolFloor*3/4));
         }
         return Math.min(MAX_OUTPUT_TOKENS_CAP,budget);
     }
@@ -136,6 +144,7 @@ final class ModelGateway {
         }
         return switch(model){
             case "gpt-6-luna","claude-haiku-5-5" -> new double[]{0.10,0.50};
+            case "gpt-5.4-nano" -> new double[]{0.20,1.25};
             case "deepseek-v4.1-flash","minimax-m3" -> new double[]{0.30,1.20};
             case "glm-5.3-flash" -> new double[]{0.15,0.50};
             case "glm-5.3" -> new double[]{1.40,4.40};
@@ -222,6 +231,7 @@ final class ModelGateway {
     final ApiFamily family;
     private final ProviderConfig primaryProvider;
     private final ProviderConfig juflowFallbackProvider;
+    private final ProviderConfig seatOneFallbackProvider;
     private volatile ApiFamily preferredFamily;
     volatile String lastOutcome="not_called";
     volatile String activeProviderId="opencode_go";
@@ -237,7 +247,7 @@ final class ModelGateway {
             case 1 -> "gpt-6-luna";
             case 2 -> "deepseek-v4.1-flash";
             case 3 -> "glm-5.3-flash";
-            case 4 -> "glm-5.3";
+            case 4 -> "glm-5.3-flash";
             case 5 -> "minimax-m3";
             case 6 -> "deepseek-v4.1-flash";
             default -> throw new IllegalArgumentException("Only seats 1..6 are supported");
@@ -289,6 +299,11 @@ final class ModelGateway {
                 juflowFallbackProvider=null;
             }else juflowFallbackProvider=new ProviderConfig("juflow",fallbackKey,fbModel,fbEndpoint,false,session+"-juflow");
         }else juflowFallbackProvider=null;
+        if(go && seat==1 && "gpt-6-luna".equalsIgnoreCase(model)){
+            String fbModel=System.getenv().getOrDefault("AVALON_SEAT_1_FALLBACK_MODEL","gpt-5.4-nano").trim();
+            ApiFamily fbFamily=family(fbModel);
+            seatOneFallbackProvider=new ProviderConfig("opencode_go",key,fbModel,goEndpoint(fbFamily),true,session+"-seat1fb");
+        }else seatOneFallbackProvider=null;
         maxCalls=boundedInt(System.getenv().getOrDefault("AVALON_AI_MAX_CALLS_PER_AGENT","80"),80,1,600);
         int baseTimeout=configuredTimeoutSeconds();
         // Reasoning endpoints (DeepSeek, GLM-5.3) need headroom for their larger output budget.
@@ -311,6 +326,7 @@ final class ModelGateway {
     boolean fallbackEnabled(){return juflowFallbackProvider!=null;}
     boolean fallbackRequested(){return "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"))
         && (seat==2||seat==6) && go && model.toLowerCase(Locale.ROOT).contains("deepseek");}
+    boolean seatOneFallbackEnabled(){return seatOneFallbackProvider!=null;}
     boolean fallbackKeyPresent(){return !System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank();}
     boolean fallbackCostRatesConfigured(){return envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0;}
     boolean officialEndpoint(){return official(endpoint);}
@@ -441,10 +457,12 @@ final class ModelGateway {
             // Field order is fixed so identical prefixes serialize to identical bytes.
             LinkedHashMap<String,Object> body=new LinkedHashMap<>();
             body.put("model",provider.model);
-            if(nativeTool)GameToolCalling.attach(body,route,toolName);
+            boolean breakpoints=route==ApiFamily.ANTHROPIC_MESSAGES && anthropicCacheControl();
+            if(nativeTool)GameToolCalling.attach(body,route,toolName,breakpoints);
+            else if(speechSharesToolPrefix(provider))GameToolCalling.attachDisabled(body,route,breakpoints);
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
-                boolean breakpoints=anthropicCacheControl();
                 body.put("system",breakpoints?anthropicSystem(system):cacheStableSystem(system));
+                // Breakpoint after the append-only transcript so the next turn reuses it.
                 body.put("messages",List.of(Map.of("role","user","content",breakpoints?anthropicUserContent(user):user)));
                 body.put("max_tokens",effectiveMaxTokens);
             }else if(route==ApiFamily.OPENAI_RESPONSES){
@@ -566,6 +584,15 @@ final class ModelGateway {
         catch(Exception e){a.outcome="parse_or_protocol_error";a.exceptionType=e.getClass().getSimpleName();}
         finally{a.latencyMs=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-attemptStarted);}
         return a;
+    }
+
+    static long calculateBackoffMillis(String prevOutcome, int attemptCount){
+        if("http_429".equals(prevOutcome)){
+            long base=Math.min(5000L, 2500L * (1L << Math.min(10, Math.max(0, attemptCount - 1))));
+            long jitter=java.util.concurrent.ThreadLocalRandom.current().nextLong(0, 501L);
+            return base + jitter;
+        }
+        return 220L * attemptCount;
     }
 
     private static boolean isRetryableOutcome(String outcome, boolean preflight){
@@ -745,7 +772,7 @@ final class ModelGateway {
                 String prevOutcome=latest.outcome;
                 if("timeout".equals(prevOutcome)||"io_error".equals(prevOutcome)||prevOutcome.startsWith("http_5")||"http_429".equals(prevOutcome)){
                     try{
-                        long backoff=220L*attempts.size();
+                        long backoff=calculateBackoffMillis(prevOutcome, attempts.size());
                         if(remainingMillis(deadlineNanos)<=backoff+1000L)break;
                         Thread.sleep(backoff);
                     }catch(InterruptedException ie){Thread.currentThread().interrupt();break;}
@@ -782,6 +809,44 @@ final class ModelGateway {
                 }
                 attempts.add(retry.details());accountAttempt(activeProvider,retry);
                 latest=retry;
+            }
+            boolean seatOneNeedsFailover=!"success".equals(latest.outcome)
+                && activeProvider==primaryProvider
+                && seatOneFallbackProvider!=null
+                && !preflightMode
+                && allowProviderFallback
+                && (failoverEligible(latest.outcome) || "http_429".equals(latest.outcome));
+            if(seatOneNeedsFailover && remainingMillis(deadlineNanos)>1000L && !Thread.currentThread().isInterrupted()){
+                primaryFailureOutcome=latest.outcome;
+                activeProvider=seatOneFallbackProvider;
+                currentRoute=family(seatOneFallbackProvider.model);
+                usedFallback=true;
+                Attempt fallbackAttempt=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,toolName);
+                if("success".equals(fallbackAttempt.outcome) && validator!=null && !validator.test(fallbackAttempt.text))
+                    fallbackAttempt.outcome="invalid_schema_or_content";
+                if(fallbackAttempt.sent){
+                    attempts.add(fallbackAttempt.details());
+                    accountAttempt(activeProvider,fallbackAttempt);
+                }else{
+                    followupNotSentOutcome=fallbackAttempt.outcome;
+                    followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(fallbackAttempt.outcome);
+                }
+                latest=fallbackAttempt;
+                if(!"success".equals(fallbackAttempt.outcome) && "http_429".equals(fallbackAttempt.outcome)
+                    && currentRoute==ApiFamily.OPENAI_RESPONSES && remainingMillis(deadlineNanos)>1000L){
+                    currentRoute=ApiFamily.CHAT_COMPLETIONS;
+                    Attempt routeAlt=request(activeProvider,currentRoute,system,user,temperature,maxTokens,timeout,deadlineNanos,toolName);
+                    if("success".equals(routeAlt.outcome) && validator!=null && !validator.test(routeAlt.text))
+                        routeAlt.outcome="invalid_schema_or_content";
+                    if(routeAlt.sent){
+                        attempts.add(routeAlt.details());
+                        accountAttempt(activeProvider,routeAlt);
+                    }else{
+                        followupNotSentOutcome=routeAlt.outcome;
+                        followupBlockedByCostGuard="cost_budget_stop_or_usage_unknown".equals(routeAlt.outcome);
+                    }
+                    latest=routeAlt;
+                }
             }
             outcome=latest.outcome;status=latest.status;errorClass=latest.exceptionType;
             if(!"success".equals(outcome) && remainingMillis(deadlineNanos)<=1000L &&

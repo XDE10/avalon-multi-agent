@@ -119,8 +119,45 @@ final class BotAgent {
         if(pointers!=null && !pointers.isBlank())b.append(pointers);
         b.append("【你此前的公开发言（不要原样复读）】\n").append(recentOwnStatements()).append("\n");
         b.append("【你写给自己的私人笔记（仅你可见）】\n").append(recentNotes()).append("\n");
+        b.append(merlinCoverCheck());
         b.append("【本次任务】").append(task);
         return b.toString();
+    }
+    private static final java.util.regex.Pattern ACCUSE=java.util.regex.Pattern.compile(
+        "怀疑|可疑|不信|不放心|有问题|不对劲|坏人|是坏|踩|换掉|换下|最像");
+    /**
+     * Merlin only: how readable this seat's own public record is to the assassin, measured with
+     * Merlin's lawful private knowledge. Plain counts, no instructions about other players.
+     * Lives in L5 (end of the user message), so it never disturbs the cached prefix.
+     */
+    String merlinCoverCheck(){
+        if(!"MERLIN".equals(role))return "";
+        int votes=0,accurate=0;
+        for(VoteObservation v:voteEvidence){
+            Boolean mine=v.votes().get(seat);
+            if(mine==null)continue;
+            votes++;
+            boolean dirty=v.team().stream().anyMatch(this::knowsEvil);
+            if(mine!=dirty)accurate++;
+        }
+        int speeches=0,pointed=0;
+        for(String line:personalHistory){
+            speeches++;
+            boolean hit=false;
+            for(String clause:line.split("(?<=[。！？!?；;，,])")){
+                if(!ACCUSE.matcher(clause).find())continue;
+                for(int bad:knowledge)if(clause.contains("#"+bad)||clause.contains(Game.name(bad)))hit=true;
+            }
+            if(hit)pointed++;
+        }
+        if(votes==0 && speeches==0)return "";
+        StringBuilder sb=new StringBuilder("【梅林自查（仅你可见）】");
+        sb.append("你的公开投票里，有 ").append(accurate).append("/").append(votes)
+          .append(" 次和真实阵营完全吻合（反对有坏人的车、赞成干净的车）；你的发言里，有 ")
+          .append(pointed).append("/").append(speeches).append(" 次把矛头指向了真正的坏人。刺客终局会翻看这些记录。");
+        boolean readable=(votes>=2 && accurate*4>=votes*3) || (speeches>=2 && pointed*2>=speeches);
+        if(readable)sb.append("你现在太“准”了，很像梅林。如果这次不是决定胜负的关键时刻，考虑来一次代价小的“失误”来掩护自己。");
+        return sb.append("\n").toString();
     }
     void observeQuest(List<Integer> team,int fails){
         // Public evidence only. This does not reveal which person submitted a fail card.

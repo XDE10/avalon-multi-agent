@@ -97,11 +97,14 @@ def analyze(path:Path):
         by_seat={e.get('seat'):e.get('model') for e in calls if e.get('seat') in (1,2,3,4,5,6)}
         required=set(by_seat.values())
         expected_seats=set(range(1,7)) if mode=='model' else set(range(2,7))
-        # Only one deliberate duplication is permitted: seat 2 and seat 6 share DS.
+        # Two deliberate duplications are permitted: seats 2/6 share DS, seats 3/4 share GLM-5.3-Flash.
         model_seats=collections.defaultdict(list)
         for seat_id,model_id in by_seat.items():model_seats[model_id].append(seat_id)
-        permitted_duplicates=all(len(seats)==1 or (model_id=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
-                                 for model_id,seats in model_seats.items())
+        permitted_duplicates=all(
+            len(seats)==1
+            or (model_id=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
+            or (model_id=='glm-5.3-flash' and sorted(seats)==[3,4])
+            for model_id,seats in model_seats.items())
         seat_coverage=set(by_seat)==expected_seats and permitted_duplicates
         stable_assignments=all(e.get('model')==by_seat.get(e.get('seat')) for e in calls)
         official_calls=bool(calls) and all(e.get('endpoint_official') is True for e in calls)
@@ -342,8 +345,11 @@ def analyze(path:Path):
     successful_last=list(preflight_by_seat.values())
     preflight_models=collections.defaultdict(list)
     for seat_id,event in preflight_by_seat.items():preflight_models[event.get('model')].append(seat_id)
-    preflight_distinct=all(len(seats)==1 or (m=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
-                           for m,seats in preflight_models.items())
+    preflight_distinct=all(
+        len(seats)==1
+        or (m=='deepseek-v4.1-flash' and sorted(seats)==[2,6])
+        or (m=='glm-5.3-flash' and sorted(seats)==[3,4])
+        for m,seats in preflight_models.items())
     preflight_coverage=set(preflight_by_seat)==(set(range(1,7)) if required_preflight==6 else set(range(2,7)))
     preflight_cost_safe=(preflight_unknown_usage==0 and not preflight_unknown_priced_models
                          and bool(preflight_by_seat)
