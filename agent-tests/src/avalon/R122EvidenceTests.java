@@ -51,11 +51,15 @@ public final class R122EvidenceTests {
         act(g,"START",Map.of());act(g,"DRAW",Map.of("slot","0"));
         leader(g,1);act(g,"CONTINUE",Map.of());
         check(!Boolean.TRUE.equals(g.act("OPEN_VOTE",Map.of()).get("ok")),"No blind proposal");
+        check(Boolean.TRUE.equals(g.state().get("awaitingProposal")),"Human leader must announce first");
+        check(!Boolean.TRUE.equals(g.act("NEXT_SPEAKER",Map.of()).get("ok")),"No speeches before the proposal");
         act(g,"PROPOSE",Map.of("team","1,2"));
+        check(!Boolean.TRUE.equals(g.act("PROPOSE",Map.of("team","1,3")).get("ok")),"No revision while others are speaking");
+        check(!Boolean.TRUE.equals(g.act("OPEN_VOTE",Map.of()).get("ok")),"Must finish discussion");
+        talk(g);
         act(g,"PROPOSE",Map.of("team","1,3"));
-        check(((Number)g.state().get("proposalRevisions")).intValue()==1,"Human revision");
-        check(!Boolean.TRUE.equals(g.act("OPEN_VOTE",Map.of()).get("ok")),"Must finish or explicitly skip discussion");
-        act(g,"SKIP_DISCUSSION",Map.of());act(g,"OPEN_VOTE",Map.of());
+        check(((Number)g.state().get("proposalRevisions")).intValue()==1,"Human revision at review");
+        act(g,"OPEN_VOTE",Map.of());
         check(Boolean.TRUE.equals(g.state().get("proposalFinalized")),"Confirmed");
         check("VOTE".equals(g.state().get("phase")),"Ballot phase");
         check(g.state().get("votes").equals(Map.of()),"No premature vote disclosure");
@@ -67,8 +71,14 @@ public final class R122EvidenceTests {
         Game ai=new Game();act(ai,"START",Map.of());act(ai,"DRAW",Map.of("slot","0"));
         leader(ai,2);act(ai,"CONTINUE",Map.of());
         check(((List<?>)ai.state().get("team")).size()==2,"AI draft");
-        act(ai,"SKIP_DISCUSSION",Map.of());act(ai,"OPEN_VOTE",Map.of());
+        talk(ai);act(ai,"OPEN_VOTE",Map.of());
         check(((List<?>)ai.state().get("publicEvidence")).stream().anyMatch(e->e instanceof Map<?,?> m&&"TEAM_CONFIRMED".equals(m.get("kind"))),"AI actually reviews");
+    }
+    private static void talk(Game g){
+        while(((Number)g.state().get("speakingRemaining")).intValue()>0){
+            if(Boolean.TRUE.equals(g.state().get("humanTurn")))act(g,"PASS",Map.of());
+            else act(g,"NEXT_SPEAKER",Map.of());
+        }
     }
     public static void main(String[] args){evidence();beliefs();game();System.out.println("PASS R122EvidenceTests: "+n+" assertions");}
 }

@@ -101,7 +101,7 @@ bash scripts/run.sh
 1. 点击“开始新的议会”。
 2. 从六张背面牌里任意点一张；系统随机分配六角色，其余五张自动发给 AI。
 3. 阅读你的身份卡及合法私人情报，点击“开始议事”。取消了黑夜主持唤醒，不再需要闭眼/睁眼 GIF。
-4. 进入讨论后，每次只让**一名 AI** 按座次发言，下一位会参考刚才的发言；可单击“依次播放”自动一位位播放，也可随时暂停、亲自插话或“点名回应”。真人当队长时按本轮人数 2/3/4/3/4 选择成员；AI 队长会在讨论开始前公布初步提名，其他 AI 再围绕该队伍依次讨论。
+4. 讨论按真实桌游进行（详见 `docs/GAMEPLAY.md`）：队长先公布名单（真人当队长也一样）；从队长下家开始顺时针每人发言一次，队长最后说，轮到你时界面会停下等你发言或选择不说；在自己发言后被别人点名质疑的人，各有一次回应机会（每次提名最多三人）；最后队长复核并给出理由，然后公投。可以单击“连续发言”自动播放 AI，轮到你时自动暂停。发言最多 70 字。
 5. 使用白月亮/黑月亮选择赞成/反对，**可改选，点击确认后才真正投出**。赞成至少 4 票通过，否则换队长；连续五次否决算邪恶获胜。
 6. 通过队伍执行匿名任务，好人只能交成功圣杯；邪恶可以选择失败圣杯。六人局任何一张失败卡都会导致任务失败。
 7. 正义完成三次任务则进入刺杀；刺客刺中梅林时邪恶翻盘，否则正义胜利。结算显示全部身份。
@@ -153,7 +153,7 @@ src/avalon/
   RoommateProfiles.java  从配置读取五位虚构人格以及每个随机身份的打法
   PersonaTests.java  5 x 6 身份策略、差异化参数与隐私断言
   PublicMemory.java 完整公开历史与超预算确定性摘录
-  InteractionTests.java 逐人辩论、点名回应、公开投票与历史测试
+  InteractionTests.java 顺时针轮流发言、回应环节、不可插话/跳过、公开投票与历史测试
   Json.java         JDK 原生无依赖 JSON 解析与序列化
   Server.java       本地回环 HTTP 服务、输入校验、安全响应头
   EngineTests.java  离线整局及边界测试
@@ -195,7 +195,7 @@ python3 scripts/http_smoke.py
 ## 6. HTTP API
 
 - `GET /api/state`：只返回真人可以看的状态。未抽牌不会出现真人身份；结算时才会出现全体角色。
-- `POST /api/action`：`application/x-www-form-urlencoded`，`action=START|RESTART|DRAW|CONTINUE|SAY|PROPOSE|OPEN_VOTE|VOTE|MISSION|ASSASSINATE|NEXT_SPEAKER|REPLY|SKIP_DISCUSSION`（具体权限和阶段由 Java 校验）。
+- `POST /api/action`：`application/x-www-form-urlencoded`，`action=START|RESTART|DRAW|CONTINUE|SAY|PASS|PROPOSE|OPEN_VOTE|VOTE|MISSION|ASSASSINATE|NEXT_SPEAKER`（具体权限和阶段由 Java 校验）。
 - `DRAW` 的额外字段 `slot=0..5`；`SAY` 为 `text=`；`PROPOSE` 为 `team=1,2`；`VOTE` 为 `approve=true|false`；`MISSION` 为 `fail=true|false`；`ASSASSINATE` 为 `target=2..6`。
 - 所有行动均验证所处阶段与权限，错误响应返回 `ok=false` 并保留服务端状态。
 
@@ -220,7 +220,7 @@ python3 scripts/http_smoke.py
 执行 `bash scripts/stress_5000.sh`：它运行两套不同的全局模拟。
 
 - **基准测试** 5,000 局：固定规范人类策略、随机角色和随机 AI，检查每个状态跳转、非法操作拒绝、私人身份隔离、终局角色披露。
-- **随机策略测试** 5,000 局：真人在讨论时随机插话或跳过、随机组队、赞成或反对、作为邪恶阵营可交失败卡、作为刺客选择目标；检查每局最终可结算、合法的任务轮次和提名次数、胜负及身份披露。此测试使用固定人类随机种子，游戏发牌由安全随机数决定。
+- **随机策略测试** 5,000 局：真人轮到自己时随机发言或不说、随机组队、赞成或反对、作为邪恶阵营可交失败卡、作为刺客选择目标；检查每局最终可结算、合法的任务轮次和提名次数、胜负及身份披露。此测试使用固定人类随机种子，游戏发牌由安全随机数决定。
 
 完整证据在 `evidence/R5_5000_engine_test.log`、`evidence/R5_random_5000_stress.log`；`docs/reviews/R5_交付审查与已知限制.md` 有明确边界。
 

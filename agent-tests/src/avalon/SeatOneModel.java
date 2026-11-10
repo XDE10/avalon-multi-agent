@@ -74,6 +74,21 @@ final class SeatOneModel {
         return agent.speak(num(state,"round"),num(state,"attempt"),num(state,"leader"),seats(state.get("team")),history);
     }
 
+    /** Reply-round turn, when seat 1 was called out after its own speech. */
+    String reply(Map<String,Object> state){
+        List<String> history=sync(state);
+        return agent.speakReply(num(state,"round"),num(state,"attempt"),num(state,"leader"),seats(state.get("team")),
+            history,String.valueOf(state.getOrDefault("replyTrigger","")));
+    }
+
+    /** Public evil discussion before the assassination (seat 1 is Morgana or the assassin). */
+    String assassinationTalk(Map<String,Object> state){
+        List<String> history=sync(state);
+        ArrayList<Integer> candidates=new ArrayList<>(List.of(1,2,3,4,5,6));
+        for(int evil:seats(state.get("evilSeats")))candidates.remove(Integer.valueOf(evil));
+        return agent.assassinationTalk(candidates,history);
+    }
+
     String propose(Map<String,Object> state){
         List<String> history=sync(state);
         List<Integer> team=agent.propose(num(state,"teamSize"),num(state,"round"),num(state,"attempt"),

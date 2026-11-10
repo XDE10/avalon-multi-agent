@@ -10,33 +10,48 @@ public final class InteractionTests {
     check(Boolean.TRUE.equals(out.get("ok")),name+" failed: "+out.get("error"));
   }
   static int number(Map<String,Object> s,String field){return ((Number)s.get(field)).intValue();}
+  static boolean ok(Game game,String name,Map<String,String> args){return Boolean.TRUE.equals(game.act(name,args).get("ok"));}
+  static void setLeader(Game g,int seat){
+    try{var f=Game.class.getDeclaredField("leader");f.setAccessible(true);f.set(g,seat);}
+    catch(ReflectiveOperationException e){throw new AssertionError(e);}
+  }
   @SuppressWarnings("unchecked") public static void main(String[] args){
     Game g=new Game();
-    action(g,"START",Map.of());action(g,"DRAW",Map.of("slot","0"));action(g,"CONTINUE",Map.of());
+    action(g,"START",Map.of());action(g,"DRAW",Map.of("slot","0"));
+    setLeader(g,3);action(g,"CONTINUE",Map.of());
     Map<String,Object> state=g.state();
-    check(number(state,"speakingRemaining")==5,"Five queued bots");
+    // Leader #3 announces first; then #4,#5,#6,#1(human),#2, and the leader #3 speaks last.
+    check(((List<?>)state.get("team")).size()==2,"AI leader announced a team first");
+    check(number(state,"speakingRemaining")==6,"All six seats queued, the human included");
+    check(number(state,"nextSpeaker")==4,"Clockwise from the leader's left");
     check(((List<?>)state.get("messages")).isEmpty(),"No parallel precomputed speeches");
-    int first=number(state,"nextSpeaker");
-    check(first>=2&&first<=6,"First speaker valid");
+    check(!ok(g,"SAY",Map.of("text","我先插一句。")),"Human cannot speak out of turn");
+    check(!ok(g,"SKIP_DISCUSSION",Map.of()),"Nobody can skip the others");
+    check(!ok(g,"REPLY",Map.of("target","4")),"No forced AI replies");
+    for(int i=0;i<3;i++)action(g,"NEXT_SPEAKER",Map.of());
+    state=g.state();
+    check(Boolean.TRUE.equals(state.get("humanTurn"))&&number(state,"nextSpeaker")==1,"Human's clockwise turn");
+    check(!ok(g,"NEXT_SPEAKER",Map.of()),"AIs wait while it is the human's turn");
+    check(!ok(g,"SAY",Map.of("text","太长".repeat(SpeechGuard.SPEECH_MAX))),"Bubble length cap applies to the human");
+    // Calling out #4, who already spoke, earns #4 one reply after the main round.
+    action(g,"SAY",Map.of("text","#4 你刚才说的我不太信，为啥非要换人？"));
+    check(((List<?>)g.state().get("messages")).size()==4,"Human speech stored once");
+    action(g,"NEXT_SPEAKER",Map.of());
     action(g,"NEXT_SPEAKER",Map.of());
     state=g.state();
-    check(number(state,"speakingRemaining")==4,"One speaker consumed");
-    check(((List<?>)state.get("messages")).size()==1,"One actual utterance per turn");
-    action(g,"SAY",Map.of("text","我想知道刚才判断是基于哪些公开证据。"));
-    state=g.state();
-    check(number(state,"speakingRemaining")==4,"Human interjection does not consume bot turn");
-    check(((List<?>)state.get("messages")).size()==2,"Human speech stored alone");
-    action(g,"NEXT_SPEAKER",Map.of());
-    check(((List<?>)g.state().get("messages")).size()==3,"Bot follows human interjection");
-    int last=number(g.state(),"lastSpeaker");
-    action(g,"REPLY",Map.of("target",String.valueOf(first)));
-    check(number(g.state(),"lastSpeaker")==first,"Targeted rebuttal goes to requested AI");
-    check(((List<?>)g.state().get("messages")).size()==4,"Rebuttal adds exactly one message");
-    for(int i=0;i<2;i++)action(g,"REPLY",Map.of("target",String.valueOf(first)));
-    check(Boolean.FALSE.equals(g.act("REPLY",Map.of("target",String.valueOf(first))).get("ok")),"Rebuttal rate cap");
-    action(g,"SKIP_DISCUSSION",Map.of());
-    check(number(g.state(),"speakingRemaining")==0,"Explicit skip ends queue");
-    if(number(g.state(),"leader")==1)action(g,"PROPOSE",Map.of("team","1,2"));
+    check("REPLY".equals(state.get("speakingStage")),"Reply round opens after the main round");
+    Set<Integer> repliers=new HashSet<>();
+    while(number(g.state(),"speakingRemaining")>0){
+      Map<String,Object> now=g.state();
+      repliers.add(number(now,"nextSpeaker"));
+      check(!String.valueOf(now.get("replyTrigger")).isBlank(),"Each reply turn carries its call-out");
+      if(Boolean.TRUE.equals(now.get("humanTurn")))action(g,"PASS",Map.of());
+      else action(g,"NEXT_SPEAKER",Map.of());
+    }
+    check(repliers.contains(4),"The called-out player replies");
+    check(repliers.size()<=Game.MAX_REPLIES_PER_NOMINATION,"Reply cap");
+    check("DONE".equals(g.state().get("speakingStage")),"Discussion complete");
+    check(((List<?>)g.state().get("messages")).size()<=6+Game.MAX_REPLIES_PER_NOMINATION,"Reply cap respected");
     action(g,"OPEN_VOTE",Map.of());action(g,"VOTE",Map.of("approve","true"));
     state=g.state();
     List<Map<String,Object>> votes=(List<Map<String,Object>>)state.get("voteHistory");
@@ -45,6 +60,8 @@ public final class InteractionTests {
     List<String> timeline=(List<String>)state.get("timeline");
     check(timeline.stream().anyMatch(x->x.contains("公开票型")),"Ballot record preserved in public context");
     check(!state.containsKey("roleBySeat")&&!state.containsKey("bots"),"API state has no hidden roles");
+    check(Game.calledOutSeat("这车 #2、#3 我没意见。",1)==0,"Listing names is not a call-out");
+    check(Game.calledOutSeat("#5 你凭啥带 #2？",1)==5,"First seat in a question is called out");
     List<String> sample=new ArrayList<>();
     sample.add("一号的第一句话");
     for(int i=1;i<=100;i++)sample.add("公开事实"+i+"；"+"测试文本".repeat(50));
@@ -52,6 +69,6 @@ public final class InteractionTests {
     check(complete.contains("一号的第一句话")&&complete.contains("公开事实100"),"Full history without truncation under budget");
     String compact=PublicMemory.render(sample,4000);
     check(compact.contains("公开事实100")&&compact.contains("公开记录过长"),"Overflow retains latest public evidence");
-    System.out.println("PASS InteractionTests: "+assertions+" assertions; sequential interjection, replies, public ballots, privacy, context budgeting");
+    System.out.println("PASS InteractionTests: "+assertions+" assertions; clockwise turns incl. human, reply round, no skipping, public ballots, privacy, context budgeting");
   }
 }
