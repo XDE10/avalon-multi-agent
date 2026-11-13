@@ -16,7 +16,9 @@ Requirements: Java 17 JDK, Bash (Windows 11 Git Bash or WSL), and Python 3.8+ fo
 
 ### Local API keys and settings (.env)
 
-The repository already ignores the real `.env` file. Create it once from the committed template:
+For the Web game, run `bash game/scripts/run.sh` and open `http://127.0.0.1:8765/`. Click the key beside the rulebook and choose OpenCode Go, DeepSeek Flash, or GLM Flash. A key entered here is kept in the local Java process and applies the next time you draw a role. Re-enter it after restarting the server.
+
+For command-line audits or a reusable startup configuration, create the ignored `.env` file from the template:
 
 ```bash
 bash scripts/setup_env.sh

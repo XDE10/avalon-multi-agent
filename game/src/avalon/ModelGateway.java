@@ -18,6 +18,8 @@ final class ModelGateway {
     static final String GO_CHAT="https://opencode.ai/inference/go/openai/v1/chat/completions";
     static final String GO_MESSAGES="https://opencode.ai/inference/go/anthropic/v1/messages";
     static final String GO_RESPONSES="https://opencode.ai/inference/go/openai/v1/responses";
+    static final String DEEPSEEK_CHAT="https://api.deepseek.com/chat/completions";
+    static final String GLM_CHAT="https://open.bigmodel.cn/api/paas/v4/chat/completions";
     // Immutable leading prompt shared by every seat, phase, retry, provider route and game.
     // Seat persona, secret role and live game state always follow this prefix (see AvalonRules).
     static final String CACHE_STABLE_SYSTEM_PREFIX=AvalonRules.STABLE_PREFIX;
@@ -55,7 +57,7 @@ final class ModelGateway {
      */
     static boolean speechSharesToolPrefix(ProviderConfig provider){
         if("0".equals(System.getenv().getOrDefault("AVALON_SPEECH_SHARED_TOOLS","1").trim()))return false;
-        return provider!=null && !"glm".equals(provider.id);
+        return provider!=null && !"glm".equals(provider.id) && (!provider.web || provider.go);
     }
 
     // ---- Output budgets -------------------------------------------------------------
@@ -145,11 +147,13 @@ final class ModelGateway {
         return switch(model){
             case "gpt-6-luna","claude-haiku-5-5" -> new double[]{0.10,0.50};
             case "gpt-5.4-nano" -> new double[]{0.20,1.25};
-            case "deepseek-v4.1-flash","minimax-m3" -> new double[]{0.30,1.20};
+            case "deepseek-v4.1-flash","deepseek-flash","minimax-m3" -> new double[]{0.30,1.20};
             case "glm-5.3-flash" -> new double[]{0.15,0.50};
             case "glm-5.3" -> new double[]{1.40,4.40};
-            case "mimo-v2.6-flash" -> new double[]{0.14,0.28};
-            case "mimo-v2.6-flash-free","beam-free" -> new double[]{0.0,0.0};
+            case "mimo-v2.6-flash","mimo-v2.5" -> new double[]{0.14,0.28};
+            case "qwen3.8-flash" -> new double[]{0.15,0.47};
+            case "minimax-m3.1-flash" -> new double[]{0.15,0.60};
+            case "mimo-v2.6-flash-free","beam-free","glm-4.7-flash" -> new double[]{0.0,0.0};
             default -> null;
         };
     }
@@ -189,13 +193,16 @@ final class ModelGateway {
 
     private static final class ProviderConfig {
         final String id,key,model,endpoint,session;
-        final boolean go;
+        final boolean go,web;
         ProviderConfig(String id,String key,String model,String endpoint,boolean go,String session){
-            this.id=id;this.key=key;this.model=model;this.endpoint=endpoint;this.go=go;this.session=session;
+            this(id,key,model,endpoint,go,session,false);
+        }
+        ProviderConfig(String id,String key,String model,String endpoint,boolean go,String session,boolean web){
+            this.id=id;this.key=key;this.model=model;this.endpoint=endpoint;this.go=go;this.session=session;this.web=web;
         }
         String endpointFor(ApiFamily route){
             if(!go)return endpoint;
-            return goEndpoint(route);
+            return goEndpoint(route,web);
         }
     }
     private static String juflowChatEndpoint(){
@@ -267,11 +274,27 @@ final class ModelGateway {
     }
     ModelGateway(int seat){this(seat,null);}
     ModelGateway(int seat,String preflightCandidate){
+        this(seat,preflightCandidate,null,null);
+    }
+    ModelGateway(int seat,WebModelConfig config,String selectedModel){
+        this(seat,null,config,selectedModel);
+    }
+    private ModelGateway(int seat,String preflightCandidate,WebModelConfig web,String selectedModel){
         this.seat=seat;
         this.session=stableSession(seat);
         this.preflightMode=preflightCandidate!=null;
-        go="opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER","glm").trim());
-        if(go){
+        go=web==null?"opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER","glm").trim()):
+            web.provider==WebModelConfig.Provider.OPENCODE_GO;
+        if(web!=null){
+            key=web.key;
+            model=selectedModel;
+            family=go?family(model):ApiFamily.CHAT_COMPLETIONS;
+            endpoint=switch(web.provider){
+                case OPENCODE_GO -> goEndpoint(family,true);
+                case DEEPSEEK -> webEndpoint(DEEPSEEK_CHAT,"DEEPSEEK_ENDPOINT");
+                case GLM -> webEndpoint(GLM_CHAT,"GLM_ENDPOINT");
+            };
+        }else if(go){
             key=System.getenv().getOrDefault("OPENCODE_GO_API_KEY","");
             model=preflightCandidate==null?System.getenv().getOrDefault("AVALON_SEAT_"+seat+"_MODEL",defaultModel(seat)):preflightCandidate;
             family=family(model);
@@ -280,13 +303,14 @@ final class ModelGateway {
             key=System.getenv().getOrDefault("GLM_API_KEY","");
             model=System.getenv().getOrDefault("GLM_MODEL","glm-4-flash");
             family=ApiFamily.CHAT_COMPLETIONS;
-            endpoint=System.getenv().getOrDefault("GLM_ENDPOINT","https://open.bigmodel.cn/api/paas/v4/chat/completions");
+            endpoint=System.getenv().getOrDefault("GLM_ENDPOINT",GLM_CHAT);
         }
         preferredFamily=family;
-        primaryProvider=new ProviderConfig(go?"opencode_go":"glm",key,model,endpoint,go,session);
+        String providerId=web!=null?web.provider.id:go?"opencode_go":"glm";
+        primaryProvider=new ProviderConfig(providerId,key,model,endpoint,go,session,web!=null);
         activeProviderId=primaryProvider.id;activeModel=primaryProvider.model;
         String fallbackKey=System.getenv().getOrDefault("JUFLOW_API_KEY","");
-        boolean fallbackRequested="1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
+        boolean fallbackRequested=web==null && "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"));
         if(fallbackRequested && fallbackKey.isBlank() && (seat==2||seat==6)){
             System.err.println("WARNING: DeepSeek Juflow fallback is enabled but JUFLOW_API_KEY is missing.");
         }
@@ -299,7 +323,7 @@ final class ModelGateway {
                 juflowFallbackProvider=null;
             }else juflowFallbackProvider=new ProviderConfig("juflow",fallbackKey,fbModel,fbEndpoint,false,session+"-juflow");
         }else juflowFallbackProvider=null;
-        if(go && seat==1 && "gpt-6-luna".equalsIgnoreCase(model)){
+        if(web==null && go && seat==1 && "gpt-6-luna".equalsIgnoreCase(model)){
             String fbModel=System.getenv().getOrDefault("AVALON_SEAT_1_FALLBACK_MODEL","gpt-5.4-nano").trim();
             ApiFamily fbFamily=family(fbModel);
             seatOneFallbackProvider=new ProviderConfig("opencode_go",key,fbModel,goEndpoint(fbFamily),true,session+"-seat1fb");
@@ -316,15 +340,30 @@ final class ModelGateway {
         }
     }
     private static String goEndpoint(ApiFamily f){
+        return goEndpoint(f,false);
+    }
+    private static String goEndpoint(ApiFamily f,boolean web){
         return switch(f){
-            case CHAT_COMPLETIONS -> System.getenv().getOrDefault("OPENCODE_GO_CHAT_ENDPOINT",GO_CHAT);
-            case ANTHROPIC_MESSAGES -> System.getenv().getOrDefault("OPENCODE_GO_MESSAGES_ENDPOINT",GO_MESSAGES);
-            case OPENAI_RESPONSES -> System.getenv().getOrDefault("OPENCODE_GO_RESPONSES_ENDPOINT",GO_RESPONSES);
+            case CHAT_COMPLETIONS -> configuredEndpoint(GO_CHAT,"OPENCODE_GO_CHAT_ENDPOINT",web);
+            case ANTHROPIC_MESSAGES -> configuredEndpoint(GO_MESSAGES,"OPENCODE_GO_MESSAGES_ENDPOINT",web);
+            case OPENAI_RESPONSES -> configuredEndpoint(GO_RESPONSES,"OPENCODE_GO_RESPONSES_ENDPOINT",web);
         };
+    }
+    private static String configuredEndpoint(String official,String env,boolean web){
+        return web?webEndpoint(official,env):System.getenv().getOrDefault(env,official);
+    }
+    private static String webEndpoint(String official,String env){
+        if(!"1".equals(System.getenv("AVALON_ALLOW_TEST_ENDPOINT")))return official;
+        try{
+            URI test=URI.create(System.getenv().getOrDefault(env,official));
+            if(("http".equals(test.getScheme())||"https".equals(test.getScheme())) && test.getUserInfo()==null &&
+                ("127.0.0.1".equals(test.getHost())||"localhost".equals(test.getHost())))return test.toString();
+        }catch(IllegalArgumentException ignored){}
+        return official;
     }
     boolean enabled(){return !key.isBlank();}
     boolean fallbackEnabled(){return juflowFallbackProvider!=null;}
-    boolean fallbackRequested(){return "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"))
+    boolean fallbackRequested(){return !primaryProvider.web && "1".equals(System.getenv().getOrDefault("AVALON_DEEPSEEK_FALLBACK_ENABLED","0"))
         && (seat==2||seat==6) && go && model.toLowerCase(Locale.ROOT).contains("deepseek");}
     boolean seatOneFallbackEnabled(){return seatOneFallbackProvider!=null;}
     boolean fallbackKeyPresent(){return !System.getenv().getOrDefault("JUFLOW_API_KEY","").isBlank();}
@@ -333,8 +372,8 @@ final class ModelGateway {
     static boolean official(String url){
         try{
             URI uri=URI.create(url);
-            return "https".equalsIgnoreCase(uri.getScheme())
-                && ("opencode.ai".equalsIgnoreCase(uri.getHost()) || "juflowai.com".equalsIgnoreCase(uri.getHost()));
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost()!=null
+                && Set.of("opencode.ai","juflowai.com","api.deepseek.com","open.bigmodel.cn").contains(uri.getHost().toLowerCase(Locale.ROOT));
         }catch(Exception ignored){return false;}
     }
     private static final class Attempt {
@@ -449,7 +488,9 @@ final class ModelGateway {
             if(timeLeft<1000){a.outcome="deadline_exhausted";return a;}
             if(costStopReached(provider.id)){a.outcome="cost_budget_stop_or_usage_unknown";return a;}
             boolean nativeTool=toolName!=null;
-            int effectiveMaxTokens=outputBudget(provider.model,provider.go,route,maxTokens,nativeTool);
+            boolean webDirect=provider.web && !provider.go;
+            int effectiveMaxTokens=webDirect?Math.max(512,Math.min(1024,maxTokens)):
+                outputBudget(provider.model,provider.go,route,maxTokens,nativeTool);
             a.maxTokensSent=effectiveMaxTokens;
             final String payload;
             a.nativeToolRequest=nativeTool;
@@ -460,6 +501,17 @@ final class ModelGateway {
             boolean breakpoints=route==ApiFamily.ANTHROPIC_MESSAGES && anthropicCacheControl();
             if(nativeTool)GameToolCalling.attach(body,route,toolName,breakpoints);
             else if(speechSharesToolPrefix(provider))GameToolCalling.attachDisabled(body,route,breakpoints);
+            if(webDirect){
+                body.put("thinking",Map.of("type","disabled"));
+                body.remove("parallel_tool_calls");
+                if(nativeTool && "glm".equals(provider.id)){
+                    // BigModel only accepts auto. Offer only the requested tool and keep strict response validation.
+                    body.put("tool_choice","auto");
+                    body.put("tools",GameToolCalling.registry(route,false).stream()
+                        .filter(tool->tool.get("function") instanceof Map<?,?> fn && toolName.equals(fn.get("name")))
+                        .toList());
+                }
+            }
             if(route==ApiFamily.ANTHROPIC_MESSAGES){
                 body.put("system",breakpoints?anthropicSystem(system):cacheStableSystem(system));
                 // Breakpoint after the append-only transcript so the next turn reuses it.

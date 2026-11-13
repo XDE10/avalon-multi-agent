@@ -161,18 +161,16 @@ console.log('\n[TEST 5] TypewriterEngine: Fast-Forward Execution');
 
 console.log('\n[TEST 6] SpeechBubbleManager: Adaptive Reading Hold Formula');
 {
-  function computeHold(text) {
-    const contentLen = (text || '').length;
-    return Math.min(3800, Math.max(1400, 1200 + contentLen * 16));
-  }
+  const formula = appJsCode.match(/const holdMs = ([^;]+);/);
+  assert(formula, 'Reading hold formula must exist');
+  const hold = new Function('contentLen', 'return ' + formula[1]);
+  assert.strictEqual(hold(0), 1200);
+  assert.strictEqual(hold(50), 2300);
+  assert.strictEqual(hold(100), 3900);
+  assert.strictEqual(hold(180), 6460);
+  assert.strictEqual(hold(400), 6500);
+  console.log('  PASS: Reading time grows with longer utterances and has a bounded hold');
 
-  assert.strictEqual(computeHold(''), 1400, 'Empty string must clamp to 1400ms');
-  assert.strictEqual(computeHold('短句'), 1400, 'Short text must clamp to 1400ms (1200 + 2*16 = 1232 -> 1400)');
-  assert.strictEqual(computeHold('1234567890123'), 1408, '13 chars: 1200 + 13*16 = 1408ms');
-  assert.strictEqual(computeHold('a'.repeat(50)), 2000, '50 chars: 1200 + 50*16 = 2000ms');
-  assert.strictEqual(computeHold('a'.repeat(100)), 2800, '100 chars: 1200 + 100*16 = 2800ms');
-  assert.strictEqual(computeHold('a'.repeat(200)), 3800, '200 chars must clamp to 3800ms (1200 + 200*16 = 4400 -> 3800)');
-  console.log('  PASS: Adaptive hold duration strictly matches clamp(1200 + 16*N, 1400, 3800)ms');
 }
 
 console.log('\n[TEST 7] SpeechBubbleManager: Atomic Clear & Concurrency Safety');
@@ -200,7 +198,7 @@ console.log('\n[TEST 8] F13: startAutoPlay() Race Condition Elimination');
   const body = autoPlayMatch[1];
   assert(!body.includes('setTimeout(resolve, 800)'), 'Old 800ms blind wait must NOT exist in startAutoPlay');
   assert(body.includes('SpeechBubbleManager.awaitCurrent()'), 'startAutoPlay must await SpeechBubbleManager.awaitCurrent()');
-  assert(body.includes('SpeechBubbleManager.isBusy()'), 'startAutoPlay must check SpeechBubbleManager.isBusy() before starting');
+  assert(body.includes('scheduledTurn?.state===state'), 'startAutoPlay must schedule each state once');
   console.log('  PASS: startAutoPlay awaits full speech lifecycle, eliminating 800ms blind wait truncation');
 }
 
@@ -219,16 +217,11 @@ console.log('\n[TEST 9] CSS: .table-speech-bubble Classical Parchment & Arrow Ta
 
 console.log('\n[TEST 10] CSS: Boundary offsets for Seat 5 and Seat 6');
 {
-  // Seat 5 boundary check
   assert(heritageCssCode.includes('.table-speech-bubble.seat-5'), 'Seat 5 specific selector must exist');
-  assert(heritageCssCode.includes('translate(-22%'), 'Seat 5 must have boundary offset translate(-22%) to prevent left clip');
-  assert(heritageCssCode.includes('left: 24%') || heritageCssCode.includes('left: 18%'), 'Seat 5 tail must point to seat marker at left ~24%');
-
-  // Seat 6 boundary check
   assert(heritageCssCode.includes('.table-speech-bubble.seat-6'), 'Seat 6 specific selector must exist');
-  assert(heritageCssCode.includes('translate(-78%'), 'Seat 6 must have boundary offset translate(-78%) to prevent right clip');
-  assert(heritageCssCode.includes('left: 76%') || heritageCssCode.includes('left: 82%'), 'Seat 6 tail must point to seat marker at right ~76%');
-  console.log('  PASS: Seat 5 and Seat 6 have exact boundary offsets preventing off-screen overflow');
+  assert(heritageCssCode.includes('left: clamp(calc(var(--bubble-width) / 2 + 12px)'), 'Keep a width-aware stage gutter');
+  assert((heritageCssCode.match(/--bubble-tail: clamp\(/g) || []).length === 2, 'Clamp both edge-seat tail positions');
+  console.log('  PASS: Edge seat bubbles use stage gutters and independent tail anchors');
 }
 
 console.log('\n[TEST 11] CSS & HTML: Non-destruction of existing .seat-bubble');

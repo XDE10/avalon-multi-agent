@@ -70,7 +70,8 @@ try:
              'AVALON_AUDIT_FILE':tmp+'/events.jsonl','AVALON_AUDIT_PRIVATE_PROMPTS':'0', 'AVALON_ALLOW_TEST_ENDPOINT':'1'}
         a=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=30)
         if a.returncode:raise AssertionError(f'preflight failed: {a.stdout} {a.stderr}')
-        b=subprocess.run(['java','-cp','bin','avalon.RealTenGames'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=150)
+        timeout=int(os.getenv('AVALON_MOCK_RUN_TIMEOUT_SECONDS','150'))
+        b=subprocess.run(['java','-cp','bin','avalon.RealTenGames'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=timeout)
         print(b.stdout)
         if b.returncode:raise AssertionError(f'games failed: {b.stderr}')
         stats,review=analyze(Path(tmp+'/events.jsonl'))

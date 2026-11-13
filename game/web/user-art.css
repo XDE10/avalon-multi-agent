@@ -20,7 +20,6 @@ body:not([data-classic-cards]) .draw-card img { aspect-ratio:112/161!important;o
 }
 .action-panel .quest-select .physical-card.picked {box-shadow:none!important;transform:translateY(-9px)!important;filter:drop-shadow(0 0 8px rgba(237,189,112,.68));}
 .action-panel .quest-select .physical-card.sealed {opacity:.72!important;}
-.quest-big img[src*="user-art/grail-"] {width:auto!important;height:125px!important;object-fit:contain!important;}
 
 /* Original full board contained 5 independent tactile moon tokens.
    They now appear in public vote reveal and log history, not tiny CSS circles. */
@@ -35,38 +34,104 @@ body:not([data-classic-cards]) .draw-card img { aspect-ratio:112/161!important;o
   vertical-align:middle;margin-right:7px;
 }
 
-/* The uploaded emerald hardcover is visually distinct from the black-gold
-   identity card; it is an illustrated book, not a tiny rectangular button. */
-#rules-open {width:89px!important;height:76px!important;}
-#rules-open img[src*="user-art/royal-cover"]{
-  max-width:none!important;width:89px!important;height:76px!important;
-  object-fit:contain;filter:drop-shadow(0 6px 10px #000b)!important;
+.topbar .top-actions {display:flex;align-items:center;gap:4px;flex:none;}
+.top-actions :is(#rules-open,#model-api-open) {
+  display:grid;
+  place-items:center;
+  width:42px;
+  height:44px;
+  padding:0;
+  border:0;
+  background:none;
 }
-#rules-open::after {content:''!important;}
-#rules-open:hover img {transform:translateY(-2px) scale(1.04)!important;}
+.top-actions #rules-open::after {content:none;}
+.top-actions :is(#rules-open,#model-api-open) img {
+  display:block;
+  filter:drop-shadow(0 3px 5px #000b);
+  transition:translate .18s ease,filter .18s ease;
+}
+.top-actions #rules-open img {
+  width:29px;
+  height:39px;
+  object-fit:contain;
+}
+#model-api-open img {
+  width:27px;
+  height:35px;
+  object-fit:contain;
+  transform:rotate(22deg);
+}
+.top-actions :is(#rules-open,#model-api-open):hover img {
+  translate:0 -2px;
+  filter:brightness(1.14) drop-shadow(0 4px 5px #000c);
+}
+.top-actions #rules-open:hover img {transform:none;}
+.top-actions :is(#rules-open,#model-api-open):focus-visible {
+  outline:2px solid #e4bb85;
+  outline-offset:2px;
+  border-radius:4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .top-actions :is(#rules-open,#model-api-open) img {transition:none;}
+  .top-actions :is(#rules-open,#model-api-open):hover img {translate:none;}
+}
+#overlay[data-modal="MODEL_API"] .modal {width:min(430px,100%);}
+#overlay[data-modal="MODEL_API"] #modal-eyebrow {display:none;}
+.model-api-form {display:grid;gap:15px;text-align:left;}
+.model-api-form label {display:grid;gap:6px;font-size:16px;color:#f0dbc0;}
+.model-api-form :is(select,input) {
+  width:100%;
+  min-height:42px;
+  padding:8px 11px;
+  border:1px solid #846648;
+  border-radius:4px;
+  background:#18120e;
+  color:#f6e8d4;
+  font:inherit;
+}
+.model-api-form :is(select,input):focus-visible {outline:2px solid #e4bb85;outline-offset:2px;}
+.model-api-actions {display:flex;justify-content:flex-end;gap:8px;}
+.model-api-form .model-api-status {margin:0;color:#ddc5a8;}
 
 /* Open book: exact photographed concept-board spreads, navigable with two
    discreet arrows. Accurate rule text exists separately as selectable DOM. */
-#overlay:has(.royal-art-book){background:rgba(2,2,2,.78);backdrop-filter:blur(9px);}
+#overlay:has(.royal-art-book){background:rgba(8,6,4,.94);backdrop-filter:none;}
 .modal:has(.royal-art-book){
-  width:min(1020px,calc(100vw - 30px));max-height:92vh;overflow:auto;
+  width:min(1020px,calc(100vw - 30px));max-height:92vh;overflow-y:auto;overflow-x:hidden;
   padding:18px 24px 15px;border:0;box-shadow:none;background:transparent;
 }
 .modal:has(.royal-art-book)>.eyebrow,.modal:has(.royal-art-book)>h2 {display:none;}
 .modal:has(.royal-art-book) .close {right:28px;top:23px;z-index:5;color:#f3d6a0;
   width:40px;height:40px;border:1px solid #a57c4d8a;border-radius:50%;background:#1a130fdb;}
 .royal-art-book {max-width:950px;margin:auto;text-align:center;}
-.royal-art-gallery {position:relative;display:grid;place-items:center;padding:8px 35px 38px;}
-.royal-art-page {display:block;width:min(100%,870px);height:auto;max-height:min(58vh,520px);
-  object-fit:contain;filter:drop-shadow(0 24px 25px #000b);}
-.royal-page-appear {animation:royal-page-change .26s cubic-bezier(.22,1,.36,1) both;}
-@keyframes royal-page-change{from{opacity:.55;transform:perspective(600px) rotateY(6deg) scale(.98)}to{opacity:1;transform:none}}
+.royal-art-gallery {position:relative;display:grid;place-items:center;padding:12px 35px 44px;}
+.royal-book-spread {
+  position:relative;
+  width:min(100%,870px);
+  aspect-ratio:503/266;
+  box-shadow:0 20px 28px #000b;
+}
+.royal-art-page {display:block;width:100%;height:100%;object-fit:fill;max-height:none;}
+
+.royal-book-surface {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  z-index:1;
+  pointer-events:none;
+}
+.royal-page-curl {
+  position:absolute;
+  z-index:3;
+  pointer-events:none;
+}
 .royal-art-nav {position:absolute;top:40%;z-index:4;font:400 39px/1 Georgia,serif;color:#e9c99c;
   cursor:pointer;border:none;background:transparent;padding:11px 8px;filter:drop-shadow(0 3px 7px #000);}
 .royal-art-nav:disabled {opacity:.18;cursor:default;}
 .royal-art-nav.royal-prev{left:0}.royal-art-nav.royal-next{right:0}
 .royal-art-nav:not(:disabled):hover {color:white;transform:scale(1.08);}
-.royal-art-position {position:absolute;bottom:9px;left:0;right:0;font-size:13px;letter-spacing:.13em;color:#e8cba2;}
+.royal-art-position {position:absolute;bottom:9px;left:0;right:0;font-size:16px;letter-spacing:0;color:#e8cba2;}
 .royal-art-transcript {border-top:1px solid #cba57252;margin-top:6px;padding:8px 0;color:#ead8be;}
 .royal-art-transcript summary {font-size:15px;color:#eccb92;cursor:pointer;list-style:none;padding:8px 0;}
 .royal-art-transcript summary::-webkit-details-marker{display:none;}
@@ -75,12 +140,9 @@ body:not([data-classic-cards]) .draw-card img { aspect-ratio:112/161!important;o
 .royal-art-rule-columns {display:grid;grid-template-columns:1fr 1fr;text-align:left;gap:12px 18px;}
 .royal-art-rule {border-bottom:1px solid #ad875236;padding:0 5px 7px;}
 .royal-art-rule h4{color:#e2bd86;font-size:15px;margin:5px 0;}
-.royal-art-rule p {color:#d4c3ab;font-size:14px;line-height:1.7;margin:0;}
-.royal-art-note {color:#bca485!important;font-size:11px!important;margin:6px 0!important;}
+.royal-art-rule p {color:#d4c3ab;font-size:16px;line-height:1.7;margin:0;}
 .royal-art-foot .book-restart{color:#bd9c71;opacity:.64;border:0;background:none;font-size:12px;padding:7px 12px;}
 @media(max-width:760px){
- #rules-open{width:52px!important;height:52px!important;}
- #rules-open img[src*="user-art/royal-cover"]{width:52px!important;height:52px!important;}
  .modal:has(.royal-art-book){width:calc(100vw - 12px);padding:12px 9px;}
  .royal-art-gallery{padding:12px 22px 32px;}
  .royal-art-page{max-height:48vh;}
@@ -89,4 +151,5 @@ body:not([data-classic-cards]) .draw-card img { aspect-ratio:112/161!important;o
  .action-panel .physical-card img[src*="user-art/grail-"]{height:clamp(130px,21vh,175px)!important;}
  .action-panel .quest-select .physical-card{max-width:130px!important;flex-basis:37%!important;}
 }
-@media(prefers-reduced-motion:reduce){.royal-page-appear{animation:none;}}
+
+body:has(#overlay:not([hidden]) .royal-art-book) .candle-glow {animation-play-state:paused!important;}

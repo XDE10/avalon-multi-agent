@@ -12,7 +12,7 @@ public final class BotTests {
         BotAgent servant=new BotAgent(4,"SERVANT_1",List.of(),28);
         check(servant.knowledge.isEmpty(),"Good servant has no intel");
         String speech=servant.speak(1,2,List.of(1,2),List.of("公投开始"));
-        check(!speech.isBlank() && speech.length()<160,"AI fallback or LLM result usable");
+        check(!speech.isBlank() && speech.length()<=SpeechGuard.SPEECH_MAX,"AI fallback or LLM result usable");
         servant.observeQuest(List.of(1,2),2);
         check(servant.suspicion.get(1)>0&&servant.suspicion.get(2)>0,"Public failed mission updates suspicion");
         check(servant.suspicion.get(3)==0,"Members outside quest unchanged");

@@ -736,11 +736,11 @@ def test_t1_63_clean_auto_play_pause_human_turn():
     assert "!state.humanTurn" in content or "humanTurn" in content
 
 
-def test_t1_64_user_manual_toggle_pause():
-    """T1-64: User Manual Toggle Pause During Active Autoplay."""
+def test_t1_64_automatic_public_reveals():
+    """T1-64: Public Results Advance After a Reading Window."""
     app_js = PROJECT_ROOT / "game" / "web" / "app.js"
     content = app_js.read_text(encoding="utf-8")
-    assert "autoSpeaking" in content
+    assert "phase==='VOTE_REVEAL'||phase==='QUEST_REVEAL'" in content
 
 
 def test_t1_65_seamless_autoplay_phase_transition(client):

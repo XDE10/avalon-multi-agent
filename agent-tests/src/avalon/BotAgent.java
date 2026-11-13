@@ -36,8 +36,12 @@ final class BotAgent {
     record ReviewResult(List<Integer> team, String reason) {}
 
     BotAgent(int seat, String role, List<Integer> knowledge, long seed) {
+        this(seat,role,knowledge,seed,new ModelGateway(seat));
+    }
+
+    BotAgent(int seat, String role, List<Integer> knowledge, long seed, ModelGateway modelGateway) {
         this.seat=seat; this.profile=RoommateProfiles.get(seat); this.role=role; this.knowledge=List.copyOf(knowledge); this.random=new Random(seed);
-        this.modelGateway=new ModelGateway(seat);
+        this.modelGateway=modelGateway;
         this.beliefs=new AgentBeliefState(seat,role,knowledge,profile.evidenceRigor());
         this.suspicion=beliefs.mutableScores();
     }
@@ -269,7 +273,7 @@ final class BotAgent {
     /** Reply round: this seat was called out after its own turn and may answer once. */
     String speakReply(int quest,int attempt,int leader,List<Integer> proposed,List<String> publicHistory,String trigger){
         String task="回应环节：你在自己发言之后被点名了"+(trigger==null||trigger.isBlank()?"":"——"+trigger)
-            +"。用一句话回应：解释、反驳、反问，或者顺势甩锅都行。";
+            +"。把针对你的问题回应清楚，解释、反驳、反问，或者顺势甩锅都行。";
         return publicSpeech("reply",task,quest,attempt,leader,proposed,publicHistory,"");
     }
 
@@ -299,26 +303,26 @@ final class BotAgent {
         AuditLog.beginAction();
         if(!modelGateway.enabled())return localFallback(leader,team,publicHistory);
         try{
-            String fullTask=task+" 一到两句，"+SpeechGuard.SPEECH_TARGET+" 字以内，口语化，只输出这句话。";
+            String fullTask=task+" "+AvalonRules.PUBLIC_SPEECH_GUIDANCE+" 只输出你要说的话。";
             String system=systemInfo();
             String context=userPrompt(publicHistory,situation(quest,attempt,leader,team),pointers,fullTask);
             double temp=Math.min(0.9,0.62+profile.volatility()*0.22+profile.initiative()*0.06);
             boolean official=modelGateway.officialEndpoint();
             String[] overLong={null};
-            String value=modelGateway.completeValid(system,context,temp,320,candidate->{
-                String cleaned=SpeechGuard.sanitize(seat,candidate);
-                if(SpeechGuard.tooLong(candidate)){
-                    String fitted=SpeechGuard.fitBubble(seat,candidate);
-                    if(SpeechGuard.isCompleteAndValid(fitted))overLong[0]=fitted;
-                    return false;
-                }
+            String value=modelGateway.completeValid(system,context,temp,640,candidate->{
+                boolean overLimit=SpeechGuard.tooLong(candidate);
+                String cleaned=overLimit?SpeechGuard.fitBubble(seat,candidate):SpeechGuard.sanitize(seat,candidate);
                 if(!SpeechGuard.isCompleteAndValid(cleaned))return false;
                 if(SpeechGuard.tooFormal(cleaned))return false;
                 if(!evil() && publicLedger!=null && !SpeechFactVerifier.contradictions(cleaned,publicLedger).isEmpty())return false;
                 if(official && SpeechGuard.isRepetitive(cleaned,personalHistory,publicHistory))return false;
+                if(overLimit){
+                    overLong[0]=cleaned;
+                    return false;
+                }
                 return true;
-            },"刚才那句不合适（太长、太书面、和之前重复，或者跟裁判公布的事实对不上）。重新说一句，"
-                +SpeechGuard.SPEECH_TARGET+" 字以内，像朋友聊天那样说，不要列点。");
+            },"刚才的发言不合适（太长、太书面、和之前重复，或者跟裁判公布的事实对不上）。"
+                +AvalonRules.PUBLIC_SPEECH_GUIDANCE+" 像朋友聊天那样说，不要列点或重复别人的整段发言。");
             String answer=value==null?overLong[0]:SpeechGuard.sanitize(seat,value);
             if(answer==null){auditFallback(action,"no_valid_model_response");return localFallback(leader,team,publicHistory);}
             if(!SpeechGuard.isCompleteAndValid(answer)){auditFallback(action,"response_length_invalid");return localFallback(leader,team,publicHistory);}

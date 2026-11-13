@@ -219,8 +219,8 @@ class GameJudge:
                 clean_deductions += 15
         s_clean = max(0.0, 100.0 - (clean_deductions / total) * 100.0)
 
-        # 1.4 字符合规 (15-70字)
-        valid_lengths = sum(1 for s in speeches if 15 <= len(s["text"]) <= 70)
+        # 1.4 字符合规 (15-80字)
+        valid_lengths = sum(1 for s in speeches if 15 <= len(s["text"]) <= 80)
         s_length = (valid_lengths / total) * 100.0
 
         d1 = 0.25 * s_slang + 0.25 * s_informal + 0.25 * s_clean + 0.25 * s_length

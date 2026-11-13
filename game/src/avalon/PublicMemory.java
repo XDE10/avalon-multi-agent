@@ -70,9 +70,7 @@ final class SpeechGuard {
     private static final String CLAUSE_BREAKS = "，,、：:";
 
     /** Hard cap for one public utterance (chat bubble). Applies to AI and human alike. */
-    static final int SPEECH_MAX = 70;
-    /** Upper bound we ask models for; the extra room absorbs punctuation repairs. */
-    static final int SPEECH_TARGET = 60;
+    static final int SPEECH_MAX = 80;
     /** Review reason shown in the timeline. */
     static final int REASON_MAX = 40;
     private static final Pattern FORMAL = Pattern.compile("首先|其次|再次|最后，|综上|总而言之|基于以上|从逻辑上|值得注意的是|由此可见|一方面|另一方面");

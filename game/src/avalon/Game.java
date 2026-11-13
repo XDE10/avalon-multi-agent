@@ -23,6 +23,8 @@ public final class Game {
 
     private final Map<Integer,String> roleBySeat=new HashMap<>();
     private final Map<Integer,BotAgent> bots=new HashMap<>();
+    private WebModelConfig webModelConfig;
+    private String matchAiMode;
     private final ArrayList<String> timeline=new ArrayList<>();
     private final PublicEvidenceLedger ledger=new PublicEvidenceLedger();
     private int proposalRevisions=0;
@@ -189,6 +191,7 @@ public final class Game {
         shuffledCards=List.of();lastVotes=new LinkedHashMap<>();team=new ArrayList<>();
         leader=1+random.nextInt(6);round=1;attempt=1;success=failures=0;
         winner=ending="";approved=false;lastMissionFails=0;messageCount=0;
+        matchAiMode=null;
         phase="LOBBY";
     }
     private void enterDiscussion(){
@@ -353,6 +356,14 @@ public final class Game {
     public synchronized Map<String,Object> act(String type,Map<String,String> p){
         try {
             return switch(type){
+                case "SET_MODEL_API" -> {
+                    webModelConfig=new WebModelConfig(p.get("provider"),p.get("key"));
+                    yield ok();
+                }
+                case "CLEAR_MODEL_API" -> {
+                    webModelConfig=null;
+                    yield ok();
+                }
                 case "START" -> {
                     if(!phase.equals("LOBBY")&&!phase.equals("FINISHED"))yield err("对局进行中，不能重复开始");
                     reset();
@@ -375,7 +386,13 @@ public final class Game {
                     ArrayList<String> remain=new ArrayList<>(shuffledCards);
                     remain.remove(slot);Collections.shuffle(remain,random);
                     for(int sid=2;sid<=6;sid++)roleBySeat.put(sid,remain.get(sid-2));
-                    for(int sid=2;sid<=6;sid++)bots.put(sid,new BotAgent(sid,roleBySeat.get(sid),knowledge(sid),random.nextLong()));
+                    List<String> models=webModelConfig==null?List.of():webModelConfig.seatModels(random,5);
+                    matchAiMode=webModelConfig==null?environmentAiMode():webModelConfig.provider.mode;
+                    for(int sid=2;sid<=6;sid++){
+                        ModelGateway gateway=webModelConfig==null?new ModelGateway(sid):
+                            new ModelGateway(sid,webModelConfig,models.get(sid-2));
+                        bots.put(sid,new BotAgent(sid,roleBySeat.get(sid),knowledge(sid),random.nextLong(),gateway));
+                    }
                     syncEvidence();
                     phase="INTEL";notice("身份牌已发放。请查看你的私密情报。");
                     yield ok();
@@ -586,6 +603,12 @@ public final class Game {
         try {int x=Integer.parseInt(s);if(x>=1&&x<=6)return x;}catch(Exception ignored){}
         throw new IllegalArgumentException("目标席位无效");
     }
+    private static String environmentAiMode(){
+        boolean go="opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER","glm").trim());
+        boolean configured=!System.getenv().getOrDefault(go?"OPENCODE_GO_API_KEY":"GLM_API_KEY","").isBlank();
+        return !configured?"RULE_BOT":go?"OPENCODE_GO_CONFIGURED":"GLM_CONFIGURED";
+    }
+
     /** Sanitized state for the local human. No unrevealed bot roles are included. */
     public synchronized Map<String,Object> state(){
         LinkedHashMap<String,Object> s=new LinkedHashMap<>();
@@ -615,10 +638,10 @@ public final class Game {
         s.put("messages",new ArrayList<>(messages));
         s.put("winner",winner);s.put("ending",ending);
         s.put("human",HUMAN);
-        boolean goMode="opencode_go".equalsIgnoreCase(System.getenv().getOrDefault("AVALON_PROVIDER", "glm"));
-        boolean modelEnabled=goMode ? !System.getenv().getOrDefault("OPENCODE_GO_API_KEY", "").isBlank()
-                                     : !System.getenv().getOrDefault("GLM_API_KEY", "").isBlank();
-        s.put("aiMode", !modelEnabled?"RULE_BOT":goMode?"OPENCODE_GO_CONFIGURED":"GLM_CONFIGURED");
+        String nextMode=webModelConfig==null?environmentAiMode():webModelConfig.provider.mode;
+        s.put("aiMode",matchAiMode==null?nextMode:matchAiMode);
+        s.put("modelApi",Map.of("provider",webModelConfig==null?"":webModelConfig.provider.id,
+            "nextGame",matchAiMode!=null && !phase.equals("FINISHED")));
         List<Map<String,Object>> players=new ArrayList<>();
         for(int i=1;i<=6;i++)players.add(i==HUMAN?Map.of("seat",i,"name",name(i),"human",true):Map.of("seat",i,"name",name(i),"human",false,"personaTitle",RoommateProfiles.get(i).title()));
         s.put("players",players);

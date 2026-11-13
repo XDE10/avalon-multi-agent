@@ -676,11 +676,11 @@ def test_t2_63_simulated_network_latency_spike():
         assert elapsed >= 0.45
 
 
-def test_t2_64_rapid_checkbox_toggling_autoplay():
-    """T2-64: Rapid Checkbox Toggling of Auto-Advance Setting."""
+def test_t2_64_discard_stale_automatic_turn():
+    """T2-64: Stale Automatic Turns Cannot Advance a New State."""
     app_js = PROJECT_ROOT / "game" / "web" / "app.js"
     content = app_js.read_text(encoding="utf-8")
-    assert "autoSpeaking" in content
+    assert "scheduledTurn!==turn" in content and "turn.state!==state" in content
 
 
 def test_t2_65_autoplay_transition_discussion_to_vote():

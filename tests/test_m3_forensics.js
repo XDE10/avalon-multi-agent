@@ -147,30 +147,46 @@ console.log('\n[FORENSIC CHECK 3] Behavioral Timing Verification & Fast-Forward 
 
   // Verify that SpeechBubbleManager.awaitCurrent() is awaited
   assert(body.includes('await SpeechBubbleManager.awaitCurrent()'), 'Must await SpeechBubbleManager.awaitCurrent()');
-  assert(body.includes('if(SpeechBubbleManager.isBusy())'), 'Must check isBusy() before starting auto-play');
-
-  // Concurrent starts while a bubble is visible must share a single pending turn.
+  const planner = appJsCode.match(/function automaticStep\(\)\s*\{[\s\S]*?\n\}/);
+  assert(planner, 'automaticStep implementation found');
+  const requests = [];
   let releaseBubble;
   const bubble = new Promise(resolve => { releaseBubble = resolve; });
-  let turnPending = true;
-  let requests = 0;
-  const player = new Function('SpeechBubbleManager', 'aiTurnPending', 'action', 'render', 'setTimeout',
-    'let autoSpeaking=false, autoPlayRun=0, busy=false;\n' + match[0] +
-    '\nreturn {start: startAutoPlay, pause: () => { autoSpeaking=false; }};'
+  const player = new Function('SpeechBubbleManager', 'action', 'setTimeout',
+    'let scheduledTurn=null, automaticError=false, state=null, busy=false;\n' +
+    planner[0] + '\n' + match[0] +
+    '\nreturn {start: startAutoPlay, setState: next => { state=next; }, plan: automaticStep};'
   )(
-    {isBusy: () => true, awaitCurrent: () => bubble},
-    () => turnPending,
-    async () => { requests++; turnPending = false; return true; },
-    () => {},
+    {awaitCurrent: () => bubble},
+    async type => { requests.push(type); return true; },
     callback => callback()
   );
-  const paused = player.start();
-  player.pause();
+  const discussion = {phase: 'DISCUSSION', leader: 2, speakingRemaining: 3};
+  player.setState(discussion);
+  const stale = player.start();
+  player.setState({...discussion, speakingRemaining: 2});
   const active = player.start();
   const duplicate = player.start();
+  assert.deepStrictEqual(requests, [], 'Wait for the active bubble before requesting another turn');
   releaseBubble();
-  await Promise.all([paused, active, duplicate]);
-  assert.strictEqual(requests, 1, 'Only the latest active playback should request a speaker');
+  await Promise.all([stale, active, duplicate]);
+  assert.deepStrictEqual(requests, ['NEXT_SPEAKER'], 'Only the latest turn should request a speaker');
+
+  for (const [state, expected] of [
+    [{...discussion, humanTurn: true}, null],
+    [{...discussion, leader: 1, awaitingProposal: true}, null],
+    [{...discussion, leader: 1, speakingRemaining: 0}, null],
+    [{...discussion, speakingRemaining: 0}, 'OPEN_VOTE'],
+    [{phase: 'VOTE'}, null],
+    [{phase: 'VOTE_REVEAL'}, 'CONTINUE'],
+    [{phase: 'QUEST'}, null],
+    [{phase: 'QUEST_REVEAL'}, 'CONTINUE'],
+    [{phase: 'ASSASSINATE', selfRole: 'ASSASSIN', speakingRemaining: 0}, null],
+    [{phase: 'ASSASSINATE', selfRole: 'SERVANT', speakingRemaining: 0}, 'CONTINUE']
+  ]) {
+    player.setState(state);
+    assert.strictEqual(player.plan()?.[0] ?? null, expected);
+  }
 
   console.log('  PASS: startAutoPlay correctly coordinates asynchronous speech streaming without blind 800ms wait');
 

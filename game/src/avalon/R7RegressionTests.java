@@ -91,7 +91,10 @@ public final class R7RegressionTests {
             + "虽然目前还不能完全锁死谁出了失败卡，但当前队长提名的这套阵容风险明显偏低，我建议大家本轮先投赞成票通过。"
             + "如果这轮任务再次出现黑色圣杯，下一轮我们必须把排查重点放在新加入的成员身上，绝对不能再继续盲目试错了，因为时间已经不够";
         String s2 = SpeechGuard.sanitize(3, longRaw);
-        check(s2.length() <= 160 && s2.endsWith("。") && SpeechGuard.isCompleteAndValid(s2), "Overlong boundary truncation: " + s2);
+        check(s2.length() <= SpeechGuard.SPEECH_MAX && s2.endsWith("。") && SpeechGuard.isCompleteAndValid(s2), "Overlong boundary truncation: " + s2);
+        String fullTurn = "我先说清楚，这队我投反对。上一轮你说信不过三号，这次却主动带他上车。你要是真改主意了，得告诉我们哪张票让你改的。说清楚了我再考虑支持，不然这票我还是会投反对。";
+        check(fullTurn.length() > 70 && fullTurn.equals(SpeechGuard.sanitize(2, fullTurn)),
+            "A complete public argument longer than the old cap must remain intact");
         List<String> own = List.of("我认为这支队伍包含上轮失败成员，目前风险太高，我本轮会投反对票。");
         check(SpeechGuard.isRepetitive("我认为这支队伍包含上轮失败成员，目前风险太高，我本轮会投反对票！", own, List.of()), "Repetitive speech detected");
     }

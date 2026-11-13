@@ -4,26 +4,29 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 RUNTIME=ROOT/"runtime"
 REPORTS=ROOT/"reports"/"r13-web-e2e"
 RUNTIME.mkdir(parents=True,exist_ok=True)
 REPORTS.mkdir(parents=True,exist_ok=True)
+LOCAL_HTTP=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def port():
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         return s.getsockname()[1]
-def http(base,path,data=None,origin=None):
+def http(base,path,data=None,origin=None,timeout=25):
     body=urllib.parse.urlencode(data).encode() if data is not None else None
     headers={"Content-Type":"application/x-www-form-urlencoded","Origin":origin or base} if data is not None else {}
     req=urllib.request.Request(base+path,data=body,headers=headers)
     try:
-        with urllib.request.urlopen(req,timeout=25) as r:
+        with LOCAL_HTTP.open(req,timeout=timeout) as r:
             b=r.read()
             return r.status,json.loads(b) if "application/json" in r.headers.get("Content-Type","") else b.decode("utf-8","replace")
     except urllib.error.HTTPError as ex:
@@ -84,25 +87,122 @@ def play(base):
         "proposalRevisions":s["proposalRevisions"]}
     (REPORTS/"e2e_summary.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
     print("PASS R13 complete HTTP game:",json.dumps(result))
+
+def check_web_model_api(base, calls):
+    choices={
+        "opencode_go":("OPENCODE_GO_CONFIGURED",{
+            "mimo-v2.6-flash","mimo-v2.5","qwen3.8-flash","minimax-m3.1-flash"}),
+        "deepseek":("DEEPSEEK_CONFIGURED",{"deepseek-flash"}),
+        "glm":("GLM_CONFIGURED",{"glm-4.7-flash"}),
+    }
+    previous=http(base,"/api/state")[1]["aiMode"]
+    code,response=http(base,"/api/action",{"action":"SET_MODEL_API","provider":"unknown","key":"not-a-real-key"})
+    assert code==200 and not response["ok"]
+    code,_=http(base,"/api/action",{"action":"SET_MODEL_API","provider":"glm","key":"not-a-real-key"},
+        origin="https://example.invalid")
+    assert code==403
+    for provider,(mode,models) in choices.items():
+        key=f"test-browser-key-{provider}"
+        before=len(calls)
+        saved=action(base,"SET_MODEL_API",provider=provider,key=key)
+        assert saved["aiMode"]==previous and saved["modelApi"]["provider"]==provider
+        assert key not in json.dumps(saved)
+        assert key not in json.dumps(http(base,"/api/state")[1])
+        action(base,"RESTART")
+        s=action(base,"DRAW",slot="0")
+        assert s["aiMode"]==mode
+        s=action(base,"CONTINUE")
+        if s["awaitingProposal"]:
+            s=action(base,"PROPOSE",team="1,2")
+        while s["speakingRemaining"]:
+            s=action(base,"PASS" if s["humanTurn"] else "NEXT_SPEAKER")
+        s=action(base,"OPEN_VOTE")
+        assert s["phase"]=="VOTE"
+        s=action(base,"VOTE",approve="true")
+        assert s["phase"]=="VOTE_REVEAL" and s["approved"]
+        observed=calls[before:]
+        speech=[row for row in observed if not row["tool"]]
+        assert len(speech)==5 and {row["model"] for row in speech}==models,observed
+        assert all(row["authorization"]==f"Bearer {key}" and row["provider"]==provider for row in observed)
+        assert len([row for row in observed if row["tool"]=="cast_vote"])==5
+        if provider!="opencode_go":
+            assert all(row["thinking"]=={"type":"disabled"} for row in observed)
+        if provider=="glm":
+            assert all(row["choice"]=="auto" and row["toolCount"]==1 for row in observed if row["tool"])
+        previous=mode
+    cleared=action(base,"CLEAR_MODEL_API")
+    assert cleared["modelApi"]["provider"]=="" and cleared["aiMode"]==previous
+    assert action(base,"RESTART")["aiMode"]=="RULE_BOT"
+    print("PASS browser API settings, all five seats and three provider routes")
+
+def mock_model_server(calls):
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def do_POST(self):
+            body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            provider,format=self.path.strip("/").split("/")
+            choice=body.get("tool_choice")
+            tools=body.get("tools",[])
+            tool=None
+            if isinstance(choice,dict):
+                tool=choice.get("name") or choice.get("function",{}).get("name")
+            elif choice=="auto":
+                tool=tools[0]["function"]["name"]
+            calls.append(dict(provider=provider,model=body["model"],tool=tool,choice=choice,
+                thinking=body.get("thinking"),toolCount=len(tools),
+                authorization=self.headers.get("Authorization")))
+            text="这队我先投赞成。两个人都有机会说清自己的想法，任务出来以后我们再对照这轮票。"
+            args={"approve":True} if tool=="cast_vote" else {"team":[1,2],"reason":"这轮先用这两位做个参照。"}
+            if format=="messages":
+                response={"stop_reason":"tool_use" if tool else "end_turn","content":[
+                    {"type":"tool_use","name":tool,"input":args} if tool else {"type":"text","text":text}]}
+            else:
+                message={"content":text}
+                if tool:
+                    message={"tool_calls":[{"type":"function","function":{"name":tool,"arguments":json.dumps(args)}}]}
+                response={"choices":[{"finish_reason":"tool_calls" if tool else "stop","message":message}]}
+            response["usage"]={"prompt_tokens":100,"completion_tokens":30}
+            encoded=json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+    return ThreadingHTTPServer(("127.0.0.1",0),Provider)
+
 def main():
     env={k:v for k,v in os.environ.items() if not k.endswith("API_KEY")}
-    env.update({"AVALON_PROVIDER":"glm","GLM_API_KEY":"","OPENCODE_GO_API_KEY":""})
+    calls=[]
+    mock=mock_model_server(calls)
+    threading.Thread(target=mock.serve_forever,daemon=True).start()
+    local=f"http://127.0.0.1:{mock.server_port}"
+    env.update({"AVALON_PROVIDER":"glm","GLM_API_KEY":"","OPENCODE_GO_API_KEY":"",
+        "AVALON_ALLOW_TEST_ENDPOINT":"1","AVALON_AUDIT_COST_STOP_USD":"0",
+        "OPENCODE_GO_CHAT_ENDPOINT":local+"/opencode_go/chat",
+        "OPENCODE_GO_MESSAGES_ENDPOINT":local+"/opencode_go/messages",
+        "DEEPSEEK_ENDPOINT":local+"/deepseek/chat","GLM_ENDPOINT":local+"/glm/chat"})
     p=port()
     base="http://127.0.0.1:"+str(p)
     with (RUNTIME/"web-e2e-server.log").open("w") as log:
         server=subprocess.Popen(["java","-cp","bin","-Davalon.web=web","avalon.Server",str(p)],
             cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
-            for _ in range(60):
+            deadline=time.monotonic()+45
+            while time.monotonic()<deadline:
                 if server.poll() is not None:raise AssertionError("Server exited")
                 try:
-                    if http(base,"/api/state")[0]==200:break
+                    if http(base,"/api/state",timeout=1)[0]==200:break
                 except (urllib.error.URLError,TimeoutError):
                     time.sleep(.1)
             else:raise AssertionError("Server launch timeout")
             play(base)
+            check_web_model_api(base,calls)
         finally:
             server.terminate()
             try:server.wait(timeout=5)
             except subprocess.TimeoutExpired:server.kill()
+            mock.shutdown()
+            mock.server_close()
 if __name__=="__main__":main()

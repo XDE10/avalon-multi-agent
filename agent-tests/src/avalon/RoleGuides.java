@@ -35,7 +35,7 @@ final class RoleGuides {
     }
     /** Task text for the public evil discussion before the assassination. */
     static String assassinationTalk(String role){
-        return ASSASSINATION_TALK.getOrDefault(key(role),"公开说出你认为谁是梅林，一两句话。");
+        return ASSASSINATION_TALK.getOrDefault(key(role),"公开说出你认为谁是梅林，并说清理由。");
     }
     private static Object[] load(){
         Path file=resolveFile();

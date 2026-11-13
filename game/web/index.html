@@ -14,12 +14,19 @@
   <div class="app" id="app">
     <main class="scene-column">
       <header class="topbar">
-        
-        <div class="status"><span class="status-dot"></span><span id="phase-name">准备入席</span><span class="separator">·</span><span id="round-name">静候开局</span></div>
-        <div class="top-actions"><button class="ghost small" id="rules-open" type="button" title="皇家典籍 · 规则" aria-label="皇家典籍：规则"><img src="/assets/user-art/royal-cover.png" alt=""></button></div>
+        <div class="phase-panel">
+          <div class="status"><span id="phase-name" aria-live="polite">准备入席</span><span class="separator" hidden>·</span><span id="round-name"></span></div>
+          <div id="table-brief" class="table-brief" aria-live="polite" hidden></div>
+        </div>
+        <div class="top-actions">
+          <button id="rules-open" type="button" title="皇家典籍 · 规则" aria-label="皇家典籍：规则"><img src="/assets/prologue/images/royal-codex-green-r9.webp" alt=""></button>
+          <button id="model-api-open" type="button" title="AI 接入" aria-label="AI 接入">
+            <img src="/assets/user-art/medieval-key.webp" alt="">
+          </button>
+        </div>
       </header>
       <div class="stage-wrap">
-        <div class="stage" id="stage" role="img" aria-label="昏暗的亚瑟王圆桌议事大厅，五位成员围坐，玩家戴手套的双手平放在桌面">
+        <div class="stage" id="stage" role="region" aria-label="昏暗的亚瑟王圆桌议事大厅，五位成员围坐，玩家戴手套的双手平放在桌面">
           <div class="stage-shade"></div>
           <!-- Pure CSS subtle local candlelight. Static hall geometry is never redrawn. -->
           <div class="candle-glow candle-glow-chandelier" aria-hidden="true"></div>
@@ -51,17 +58,22 @@
 
       <section class="identity-mini" id="identity-mini" hidden>
         <img id="mini-role-card" src="/assets/user-art/identity-back-tree.png" alt="当前身份牌"><button type="button" id="privacy-eye" title="遮蔽或显示身份牌" aria-label="切换身份牌防窥"><img id="privacy-eye-icon" src="/assets/icons/eye-off.svg" alt=""></button>
-        <div><div class="eyebrow">张仁祥 · YOUR IDENTITY</div><strong id="mini-role-name">尚未抽牌</strong><small id="mini-faction">仅你可见</small></div>
+        <div><strong id="mini-role-name">尚未抽牌</strong></div>
       </section>
       <section class="action-panel" id="action-panel" aria-live="polite"></section>
       <section class="dialogue-panel">
-        <div class="section-head"><span><img src="/assets/icons/scroll.svg" alt="" style="width:14px;height:14px;vertical-align:middle;margin-right:5px">圆桌记录</span><button class="ghost small" id="show-log" type="button">阅读</button></div>
+        <div class="section-head"><span><img src="/assets/icons/scroll.svg" alt="" style="width:14px;height:14px;vertical-align:middle;margin-right:5px">圆桌记录</span><span class="log-actions"><button class="ghost small" id="log-latest" type="button" hidden>跳到最新</button><button class="ghost small" id="show-log" type="button">阅读</button></span></div>
         <div id="log-filters" class="log-filters" hidden></div><div id="dialogue-list" class="dialogue-list"><p class="empty">烛火摇曳，所有人都在等待第一句话。</p></div>
       </section>
 
     </aside>
   </div>
 
+  <div class="phase-intro" id="phase-intro" aria-hidden="true" hidden>
+    <div class="phase-intro-shade"></div>
+    <div class="phase-intro-light"></div>
+    <div class="phase-intro-title"></div>
+  </div>
   <div class="overlay" id="overlay" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <button class="close" id="modal-close" type="button" aria-label="关闭">×</button>
@@ -71,6 +83,8 @@
     </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/book-pages.js" defer></script>
+  <script src="/book-curl.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
