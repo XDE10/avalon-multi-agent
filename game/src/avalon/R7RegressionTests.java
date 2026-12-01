@@ -1,10 +1,50 @@
 package avalon;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.Flow;
 
 /** Independent assertions for defects reported after R6 and R12 multi-agent stability/game-theory upgrades. */
 public final class R7RegressionTests {
     static long checks=0;
     static void check(boolean b,String why){checks++;if(!b)throw new AssertionError(why);}
+    static final class TestSubscription implements Flow.Subscription {
+        long requested;
+        boolean cancelled;
+        public void request(long count){requested+=count;}
+        public void cancel(){cancelled=true;}
+    }
+    static void testProviderResponseLimit(){
+        HttpResponse.BodySubscriber<String> declared=ModelGateway.limitedBodySubscriber(
+            ModelGateway.MAX_PROVIDER_RESPONSE_BYTES+1L);
+        TestSubscription fixedLength=new TestSubscription();
+        declared.onSubscribe(fixedLength);
+        check(fixedLength.cancelled && fixedLength.requested==0,
+            "Oversized Content-Length must be cancelled before body bytes are requested");
+        check(declared.getBody().toCompletableFuture().isCompletedExceptionally(),
+            "Oversized Content-Length must fail the response");
+
+        HttpResponse.BodySubscriber<String> streamed=ModelGateway.limitedBodySubscriber(-1L);
+        TestSubscription chunked=new TestSubscription();
+        streamed.onSubscribe(chunked);
+        streamed.onNext(List.of(ByteBuffer.allocate(ModelGateway.MAX_PROVIDER_RESPONSE_BYTES)));
+        check(!chunked.cancelled,"A response exactly at the byte limit must remain accepted");
+        streamed.onNext(List.of(ByteBuffer.allocate(1)));
+        check(chunked.cancelled && streamed.getBody().toCompletableFuture().isCompletedExceptionally(),
+            "A chunked response crossing the byte limit must be cancelled");
+
+        byte[] valid="{\"choices\":[]}".getBytes(StandardCharsets.UTF_8);
+        HttpResponse.BodySubscriber<String> normal=ModelGateway.limitedBodySubscriber(valid.length);
+        TestSubscription ordinary=new TestSubscription();
+        normal.onSubscribe(ordinary);
+        normal.onNext(List.of(ByteBuffer.wrap(valid)));
+        normal.onComplete();
+        check("{\"choices\":[]}".equals(normal.getBody().toCompletableFuture().join()),
+            "Normal provider JSON must remain unchanged");
+        check(ModelGateway.failoverEligible("response_too_large"),
+            "Oversized primary responses must preserve configured provider fallback");
+    }
     static void act(Game g,String action,Map<String,String> args){
         Map<String,Object> r=g.act(action,args);check(Boolean.TRUE.equals(r.get("ok")),action+" rejected: "+r.get("error"));
     }
@@ -99,6 +139,7 @@ public final class R7RegressionTests {
         check(SpeechGuard.isRepetitive("我认为这支队伍包含上轮失败成员，目前风险太高，我本轮会投反对票！", own, List.of()), "Repetitive speech detected");
     }
     public static void main(String[] args){
+        testProviderResponseLimit();
         testAICaptainMustProposeBeforeSpeech();
         testSelfSupportAndNoRecursiveSuspicion();
         testSabotageAndAssassinBias();
