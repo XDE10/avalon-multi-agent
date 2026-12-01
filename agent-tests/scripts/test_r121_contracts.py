@@ -86,7 +86,11 @@ try:
                        AVALON_AI_DECISION_TIMEOUT_SECONDS='10',AVALON_AI_TIMEOUT_SECONDS='5')
             env.pop('AVALON_REAL_AUDIT_MAX_TOTAL_CALLS',None)
             env.pop('AVALON_AUDIT_COST_STOP_USD',None)
-            if case in ('cost_stop','429_unknown'):env['AVALON_AUDIT_COST_STOP_USD']='0.0000001'
+            env.pop('AVALON_AUDIT_INITIAL_COST_USD',None)
+            if case=='429_unknown':env['AVALON_AUDIT_COST_STOP_USD']='2.00'
+            if case=='cost_stop':
+                env['AVALON_AUDIT_COST_STOP_USD']='0.01'
+                env['AVALON_AUDIT_INITIAL_COST_USD']='0.0099'
             if case=='http_cap':env['AVALON_REAL_AUDIT_MAX_TOTAL_CALLS']='1'
             budget=2300 if case=='deadline' else (20000 if case=='timeout_timeout_recover' else 10000)
             if case=='timeout_timeout_recover':env['AVALON_AI_TIMEOUT_SECONDS']='5'
@@ -126,10 +130,10 @@ try:
                 assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
                 assert call['usage']['usage_missing_attempts']==1,call
             if case=='cost_stop':
-                assert call['physical_http_requests']==1,call
-                assert call['outcome']=='http_502',call
-                assert call['followup_blocked_by_cost_guard'] is True,call
-                assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
+                assert call['physical_http_requests']==0,call
+                assert current['requests']==0,current
+                assert call['outcome']=='cost_budget_stop_or_usage_unknown',call
+                assert call['followup_blocked_by_cost_guard'] is False,call
             if case=='invalid_vote':
                 invalid=[r for r in rows if r.get('kind')=='model_validation_failure']
                 fallbacks=[r for r in rows if r.get('kind')=='agent_fallback']
