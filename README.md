@@ -16,7 +16,7 @@ Requirements: Java 17 JDK, Bash (Windows 11 Git Bash or WSL), and Python 3.8+ fo
 
 ### Local API keys and settings (.env)
 
-For the Web game, run `bash game/scripts/run.sh` and open `http://127.0.0.1:8765/`. Click the key beside the rulebook and choose OpenCode Go, DeepSeek Flash, or GLM Flash. A key entered here is kept in the local Java process and applies the next time you draw a role. Re-enter it after restarting the server.
+For the Web game, run `bash game/scripts/run.sh` and open the private one-time launch URL printed by the server. Click the key beside the rulebook and choose OpenCode Go, DeepSeek Flash, or GLM Flash. A key entered here is kept in the local Java process and applies the next time you draw a role. Re-enter it after restarting the server.
 
 For command-line audits or a reusable startup configuration, create the ignored `.env` file from the template:
 
@@ -60,7 +60,7 @@ Seats **#3 and #4 use `glm-5.3-flash`** by default. Preflight never silently dow
 ```bash
 # Local browser game: human seat #1 + five AI
 bash game/scripts/run.sh
-# Browser: http://127.0.0.1:8765/
+# Browser: open the private one-time URL printed by the server
 
 # One real six-model autonomous smoke game (reads the same root .env)
 cd agent-tests
@@ -69,7 +69,7 @@ bash scripts/run_10_real_games.sh
 
 After the one-game report is reviewed, change `AVALON_REAL_GAMES` in `.env` to increase the run count deliberately.
 
-The actual playable game starts at `http://127.0.0.1:8765/` by default.
+The actual playable game starts from the private one-time URL printed by the server; after bootstrap, the browser returns to `http://127.0.0.1:8765/` by default.
 
 ## Native Tool Calling (R14)
 

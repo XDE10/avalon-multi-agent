@@ -5,27 +5,31 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** JDK built-in HTTP server. Loopback-only by default: no LAN multiplayer dependencies. */
 public final class Server {
+    private static final String CAPABILITY_HEADER="X-Avalon-Capability";
     private final Game game=new Game();
     private final Path web;
+    private final String apiCapability=randomCapability();
+    private final String bootstrapCapability=randomCapability();
+    private final AtomicBoolean bootstrapAvailable=new AtomicBoolean(true);
     public Server(Path web){this.web=web.toAbsolutePath().normalize();}
     public void serve(int port) throws IOException {
         HttpServer server=HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(),port),0);
         server.createContext("/api/state", exchange -> {
             if(!exchange.getRequestMethod().equals("GET")){send(exchange,405,"application/json",Json.stringify(Map.of("error","Method not allowed")));return;}
+            if(!authorizeApi(exchange,port,false))return;
             send(exchange,200,"application/json",Json.stringify(game.publishedState()));
         });
         server.createContext("/api/action", exchange -> {
             if(!exchange.getRequestMethod().equals("POST")){send(exchange,405,"application/json",Json.stringify(Map.of("error","Method not allowed")));return;}
+            if(!authorizeApi(exchange,port,true))return;
             try {
-                // Cross-site form POST to localhost must not be allowed to change the game.
-                String origin=exchange.getRequestHeaders().getFirst("Origin");
-                if(origin!=null && !origin.equals("http://127.0.0.1:"+port) && !origin.equals("http://localhost:"+port)){
-                    send(exchange,403,"application/json",Json.stringify(Map.of("error","Cross-origin action denied")));return;
-                }
                 String contentType=exchange.getRequestHeaders().getFirst("Content-Type");
                 if(contentType==null || !contentType.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
                     send(exchange,415,"application/json",Json.stringify(Map.of("error","Expected form data")));return;
@@ -37,8 +41,27 @@ public final class Server {
                 send(exchange,200,"application/json",Json.stringify(game.act(action,form)));
             }catch(Exception e){send(exchange,400,"application/json",Json.stringify(Map.of("error","Invalid request")));}
         });
+        server.createContext("/bootstrap/", exchange -> {
+            if(!exchange.getRequestMethod().equals("GET")){send(exchange,405,"text/plain","Method not allowed");return;}
+            if(!validHost(exchange,port)){send(exchange,403,"text/plain","Invalid host");return;}
+            String expected="/bootstrap/"+bootstrapCapability;
+            if(!constantTimeEquals(exchange.getRequestURI().getRawPath(),expected)){
+                send(exchange,404,"text/plain","Not found");return;
+            }
+            Path index=web.resolve("index.html");
+            if(!Files.isRegularFile(index)){send(exchange,404,"text/plain","Not found");return;}
+            if(!bootstrapAvailable.compareAndSet(true,false)){
+                send(exchange,410,"text/plain","Private launch link already used");return;
+            }
+            String html=Files.readString(index,StandardCharsets.UTF_8);
+            int head=html.indexOf("<head>");
+            if(head<0){send(exchange,500,"text/plain","Invalid web application");return;}
+            String meta="<meta name=\"avalon-capability\" content=\""+apiCapability+"\">";
+            sendBytes(exchange,200,"text/html",(html.substring(0,head+6)+meta+html.substring(head+6)).getBytes(StandardCharsets.UTF_8));
+        });
         server.createContext("/", exchange -> {
             if(!exchange.getRequestMethod().equals("GET")){send(exchange,405,"text/plain","Method not allowed");return;}
+            if(!validHost(exchange,port)){send(exchange,403,"text/plain","Invalid host");return;}
             String path=exchange.getRequestURI().getPath();
             if(path.equals("/"))path="/index.html";
             Path file;
@@ -58,8 +81,48 @@ public final class Server {
         });
         server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
         server.start();
-        System.out.println("Avalon single-player running: http://127.0.0.1:"+port+"/");
+        System.out.println("Avalon single-player private launch URL: http://127.0.0.1:"+port+"/bootstrap/"+bootstrapCapability);
         System.out.println("关闭：Ctrl+C  ·  Java 17+  ·  单人 + 五 AI");
+    }
+    private boolean authorizeApi(HttpExchange x,int port,boolean requireOrigin)throws IOException{
+        if(!validHost(x,port)){
+            send(x,403,"application/json",Json.stringify(Map.of("error","Invalid host")));return false;
+        }
+        String host=x.getRequestHeaders().getFirst("Host");
+        String origin=x.getRequestHeaders().getFirst("Origin");
+        if((requireOrigin && origin==null) || (origin!=null && !origin.equalsIgnoreCase("http://"+host))){
+            send(x,403,"application/json",Json.stringify(Map.of("error","Cross-origin request denied")));return false;
+        }
+        String fetchSite=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
+        String fetchMode=x.getRequestHeaders().getFirst("Sec-Fetch-Mode");
+        String fetchDest=x.getRequestHeaders().getFirst("Sec-Fetch-Dest");
+        if((fetchSite!=null && !fetchSite.equals("same-origin"))
+            || (fetchMode!=null && !fetchMode.equals("cors") && !fetchMode.equals("same-origin"))
+            || (fetchDest!=null && !fetchDest.equals("empty"))){
+            send(x,403,"application/json",Json.stringify(Map.of("error","Cross-site request denied")));return false;
+        }
+        String supplied=x.getRequestHeaders().getFirst(CAPABILITY_HEADER);
+        if(!constantTimeEquals(supplied,apiCapability)){
+            send(x,401,"application/json",Json.stringify(Map.of("error","API capability required")));return false;
+        }
+        return true;
+    }
+    private static boolean validHost(HttpExchange x,int port){
+        String host=x.getRequestHeaders().getFirst("Host");
+        if(host==null)return false;
+        String suffix=port==80?"":":"+port;
+        return host.equalsIgnoreCase("127.0.0.1"+suffix)
+            || host.equalsIgnoreCase("localhost"+suffix)
+            || host.equalsIgnoreCase("[::1]"+suffix);
+    }
+    private static boolean constantTimeEquals(String supplied,String expected){
+        if(supplied==null)return false;
+        return MessageDigest.isEqual(supplied.getBytes(StandardCharsets.UTF_8),expected.getBytes(StandardCharsets.UTF_8));
+    }
+    private static String randomCapability(){
+        byte[] bytes=new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
     private static Map<String,String> parseForm(String input){
         HashMap<String,String> m=new HashMap<>();
@@ -73,7 +136,9 @@ public final class Server {
         return m;
     }
     private static void send(HttpExchange x,int code,String type,String content)throws IOException{
-        byte[] bytes=content.getBytes(StandardCharsets.UTF_8);
+        sendBytes(x,code,type,content.getBytes(StandardCharsets.UTF_8));
+    }
+    private static void sendBytes(HttpExchange x,int code,String type,byte[] bytes)throws IOException{
         x.getResponseHeaders().set("Content-Type",type+"; charset=UTF-8");
         x.getResponseHeaders().set("Cache-Control","no-store");
         securityHeaders(x);
