@@ -190,7 +190,7 @@ bash scripts/test.sh
 python3 scripts/http_smoke.py
 ```
 
-21 项 HTTP 检查涵盖静态资产、错误方法、异常 Content-Type、负载上限、跨源提交阻断、抽牌前信息隔离等。
+23 项 HTTP 检查涵盖静态资产、错误方法、异常 Content-Type、负载与慢请求限制、跨源提交阻断、抽牌前信息隔离等。
 
 `mock_llm_test.py` 会在本机开启一个临时假模型 HTTP 服务，测试合法结构化行动被采纳、非法结构化行动被拒绝和规则回退（需要 Python）。
 

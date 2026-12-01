@@ -6,9 +6,21 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 
 /** JDK built-in HTTP server. Loopback-only by default: no LAN multiplayer dependencies. */
 public final class Server {
+    private static final int HTTP_WORKERS=8;
+    private static final int MAX_QUEUED_REQUESTS=32;
+    private static final int MAX_CONCURRENT_BODY_READS=HTTP_WORKERS/2;
+    private static final int MAX_FORM_BYTES=8192;
+    private static final long BODY_READ_TIMEOUT_SECONDS=5;
+    private static final Semaphore BODY_READ_SLOTS=new Semaphore(MAX_CONCURRENT_BODY_READS);
+    static {
+        // HttpServer reads these once during construction and closes the socket when the full request misses the deadline.
+        System.setProperty("sun.net.httpserver.maxReqTime",Long.toString(BODY_READ_TIMEOUT_SECONDS));
+        System.setProperty("sun.net.httpserver.timerMillis","1000");
+    }
     private final Game game=new Game();
     private final Path web;
     public Server(Path web){this.web=web.toAbsolutePath().normalize();}
@@ -30,8 +42,10 @@ public final class Server {
                 if(contentType==null || !contentType.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
                     send(exchange,415,"application/json",Json.stringify(Map.of("error","Expected form data")));return;
                 }
-                byte[] raw=exchange.getRequestBody().readNBytes(8193);
-                if(raw.length>8192){send(exchange,413,"application/json",Json.stringify(Map.of("error","Payload too large")));return;}
+                byte[] raw;
+                try{raw=readRequestBody(exchange);}
+                catch(RequestBodyCapacityException e){rejectBusy(exchange);return;}
+                if(raw.length>MAX_FORM_BYTES){send(exchange,413,"application/json",Json.stringify(Map.of("error","Payload too large")));return;}
                 Map<String,String> form=parseForm(new String(raw,StandardCharsets.UTF_8));
                 String action=form.getOrDefault("action","");
                 send(exchange,200,"application/json",Json.stringify(game.act(action,form)));
@@ -56,11 +70,24 @@ public final class Server {
             exchange.sendResponseHeaders(200,bytes.length);
             try(OutputStream output=exchange.getResponseBody()){output.write(bytes);}
         });
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        server.setExecutor(new ThreadPoolExecutor(HTTP_WORKERS,HTTP_WORKERS,0L,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(MAX_QUEUED_REQUESTS)));
         server.start();
         System.out.println("Avalon single-player running: http://127.0.0.1:"+port+"/");
         System.out.println("关闭：Ctrl+C  ·  Java 17+  ·  单人 + 五 AI");
     }
+    private static byte[] readRequestBody(HttpExchange exchange)throws IOException,RequestBodyCapacityException{
+        if(!BODY_READ_SLOTS.tryAcquire())throw new RequestBodyCapacityException();
+        try{return exchange.getRequestBody().readNBytes(MAX_FORM_BYTES+1);}
+        finally{BODY_READ_SLOTS.release();}
+    }
+    private static void rejectBusy(HttpExchange exchange)throws IOException{
+        exchange.getResponseHeaders().set("Retry-After","1");
+        securityHeaders(exchange);
+        exchange.sendResponseHeaders(503,-1);
+        exchange.close();
+    }
+    private static final class RequestBodyCapacityException extends Exception {}
     private static Map<String,String> parseForm(String input){
         HashMap<String,String> m=new HashMap<>();
         for(String pair:input.split("&")){
