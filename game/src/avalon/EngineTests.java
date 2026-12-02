@@ -164,8 +164,24 @@ public final class EngineTests {
         rejected(g,"PROPOSE",arg("team","1,2,"));
         rejected(g,"PROPOSE",arg("team","1,2,,"));
     }
+    private static void serverHostValidation(){
+        int port=8765;
+        for(String host:List.of("127.0.0.1:8765","localhost:8765","LOCALHOST:8765","[::1]:8765")){
+            check(Server.isAllowedHost(List.of(host),port),"Expected loopback Host: "+host);
+        }
+        check(!Server.isAllowedHost(null,port),"Missing Host rejected");
+        check(!Server.isAllowedHost(List.of("localhost:8765","attacker.example:8765"),port),"Duplicate Host rejected");
+        for(String host:List.of("","attacker.example:8765","localhost","localhost:8766","localhost.:8765","127.0.0.1:08765","[::1]","[::1]:8765:80")){
+            check(!Server.isAllowedHost(List.of(host),port),"Unexpected Host accepted: "+host);
+        }
+        for(String origin:List.of("http://127.0.0.1:8765","http://localhost:8765","http://[::1]:8765")){
+            check(Server.isAllowedOrigin(origin,port),"Expected loopback Origin: "+origin);
+        }
+        check(!Server.isAllowedOrigin("http://attacker.example:8765",port),"Attacker Origin rejected");
+    }
     public static void main(String[] args) {
         long start=System.nanoTime();
+        serverHostValidation();
         rejectMalformedTeamCSV();
         forcedFifthRejection();
         midGameRestart();

@@ -60,6 +60,7 @@ Avalon Multi-Agent is an authentic, state-machine driven tabletop social deducti
 
 ## Interface Contracts
 ### Java Core ↔ Web Frontend
+- Both endpoints require the per-process `X-Avalon-Capability` delivered through the one-time private browser bootstrap.
 - `GET /api/state`: Returns `Game.publishedState()` as JSON. Does not expose hidden roles, unrevealed votes, or individual quest fail cards.
 - `POST /api/action`: Accepts form payload `action=<ACTION_NAME>&...`. Returns updated `publishedState()`.
 - When `action=NEXT_SPEAKER`, backend synchronously invokes `BotAgent.speak()` and appends sanitized entry to `state.messages`.

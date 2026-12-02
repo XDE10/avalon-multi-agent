@@ -31,7 +31,7 @@ def server():
 @pytest.fixture
 def client(server):
     """Clean RestClient with game reset to DRAW phase."""
-    c = RestClient(server.base_url)
+    c = RestClient(server.base_url, server.api_capability)
     c.post_action("RESTART")
     return c
 

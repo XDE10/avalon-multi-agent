@@ -1,6 +1,19 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
+const CAPABILITY_STORAGE_KEY='avalon.apiCapability';
+const capabilityMeta=document.querySelector('meta[name="avalon-capability"]');
+let apiCapability=capabilityMeta?.content||'';
+if(apiCapability){
+  try{sessionStorage.setItem(CAPABILITY_STORAGE_KEY,apiCapability);}catch{}
+  capabilityMeta.remove();
+  history.replaceState(null,'','/'+location.search);
+}else{
+  try{apiCapability=sessionStorage.getItem(CAPABILITY_STORAGE_KEY)||'';}catch{}
+}
+function apiHeaders(headers={}){
+  return apiCapability?{...headers,'X-Avalon-Capability':apiCapability}:headers;
+}
 const CLASSIC_CARDS=new URLSearchParams(location.search).get('cards')==='original';
 const MOON_YES=CLASSIC_CARDS?'/assets/avalon-tokens/vote-approve-moon.webp':'/assets/user-art/moon-approve.png';
 const VOTE_CARD_YES=CLASSIC_CARDS?'/assets/avalon-tokens/card-vote-approve.webp':'/assets/cardcraft/vote-approve.webp';
@@ -392,7 +405,7 @@ function humanCanPick(){
 function speechMax(){return Number(state?.speechMaxChars||80);}
 function getPlayer(id){return state?.players?.find(p=>p.seat===id)||{name:`${id}号`,seat:id};}
 async function reload(){
-  try{let r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('服务器未响应');state=await r.json();render();startAutoPlay();return true;}
+  try{let r=await fetch('/api/state',{cache:'no-store',headers:apiHeaders()});if(!r.ok)throw new Error(r.status===401?'请使用启动终端显示的私密链接':'服务器未响应');state=await r.json();render();startAutoPlay();return true;}
   catch(err){notice('无法连接 Java 游戏服务：'+err.message);}
 }
 async function action(type,data={},transition){
@@ -409,7 +422,7 @@ async function action(type,data={},transition){
   }
   try {
     const payload=new URLSearchParams({action:type,...data});
-    const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:payload});
+    const response=await fetch('/api/action',{method:'POST',headers:apiHeaders({'Content-Type':'application/x-www-form-urlencoded'}),body:payload});
     if(!response.ok)throw new Error('HTTP '+response.status);
     const result=await response.json();
     if(!result.ok){notice(result.error||'操作未成功');return false;}
