@@ -190,6 +190,17 @@ public final class GoPreflight {
                 System.err.println("FAIL: cannot persist model choices: "+e.getClass().getSimpleName());System.exit(5);
             }
         }
+        String costDest=System.getenv("AVALON_PREFLIGHT_COST_FILE");
+        if(costDest!=null && !costDest.isBlank()) {
+            try {
+                Path path=Path.of(costDest).toAbsolutePath();
+                if(path.getParent()!=null)Files.createDirectories(path.getParent());
+                String exactCost=java.math.BigDecimal.valueOf(ModelGateway.currentObservedCostUsd()).toPlainString();
+                Files.writeString(path,exactCost+System.lineSeparator(),StandardCharsets.UTF_8);
+            }catch(Exception e) {
+                System.err.println("FAIL: cannot persist preflight cost: "+e.getClass().getSimpleName());System.exit(5);
+            }
+        }
         System.out.println("PREFLIGHT_PASS: all required seats passed text and native Tool Calling checks; DeepSeek seats 2/6 share the primary model; Juflow native-tool fallback was verified when enabled; assignments persisted");
     }
 }
