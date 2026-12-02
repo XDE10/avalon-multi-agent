@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -86,7 +87,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify owner-only creation and replacement with a dummy key
-        shell: ${{ matrix.shell }}
+        shell: pwsh
+        env:
+          AVALON_TEST_SHELL: ${{ matrix.shell }}
         run: |
           $ErrorActionPreference = 'Stop'
           $sandbox = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
@@ -96,9 +99,11 @@ jobs:
             Copy-Item scripts/configure_juflow_fallback.ps1 $scripts.FullName
             $configurator = Join-Path $scripts.FullName 'configure_juflow_fallback.ps1'
             $env:JUFLOW_API_KEY = 'dummy-first-key'
-            & $configurator
+            & $env:AVALON_TEST_SHELL -NoProfile -NonInteractive -File $configurator
+            if ($LASTEXITCODE -ne 0) { throw "Configurator exited with code $LASTEXITCODE" }
             $env:JUFLOW_API_KEY = 'dummy-second-key'
-            & $configurator
+            & $env:AVALON_TEST_SHELL -NoProfile -NonInteractive -File $configurator
+            if ($LASTEXITCODE -ne 0) { throw "Configurator exited with code $LASTEXITCODE" }
             $current = Get-Content -Raw (Join-Path $sandbox '.env')
             $previous = Get-Content -Raw (Join-Path $sandbox '.env.backup')
             if ($current -notmatch '(?m)^JUFLOW_API_KEY=dummy-second-key\r?$' -or
