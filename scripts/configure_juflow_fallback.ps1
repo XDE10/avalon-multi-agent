@@ -175,7 +175,7 @@ function Install-OwnerOnlyFile {
     Assert-RegularSecretFile -Path $DestinationPath -AllowMissing
     if (Test-Path -LiteralPath $DestinationPath) {
         Protect-OwnerOnlyFile -Path $DestinationPath
-        [IO.File]::Replace($TemporaryPath, $DestinationPath, $null)
+        [IO.File]::Replace($TemporaryPath, $DestinationPath, [NullString]::Value)
     } else {
         [IO.File]::Move($TemporaryPath, $DestinationPath)
     }
