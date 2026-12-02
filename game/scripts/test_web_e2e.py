@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline R13 HTTP end-to-end, including a complete human+five-bot game."""
+from collections import Counter
 import json
 import os
 import re
@@ -136,13 +137,22 @@ def check_web_model_api(base, calls):
         s=action(base,"OPEN_VOTE")
         assert s["phase"]=="VOTE"
         s=action(base,"VOTE",approve="true")
-        assert s["phase"]=="VOTE_REVEAL" and s["approved"]
+        bot_approval=provider!="opencode_go"
+        assert s["phase"]=="VOTE_REVEAL" and s["approved"]==bot_approval
+        assert s["votes"]=={str(seat): seat==1 or bot_approval for seat in range(1,7)}
         observed=calls[before:]
         speech=[row for row in observed if not row["tool"]]
         assert len(speech)==5 and {row["model"] for row in speech}==models,observed
         assert all(row["authorization"]==f"Bearer {key}" and row["provider"]==provider for row in observed)
-        assert len([row for row in observed if row["tool"]=="cast_vote"])==5
-        if provider!="opencode_go":
+        votes=[row for row in observed if row["tool"]=="cast_vote"]
+        assert len(votes)==5
+        if provider=="opencode_go":
+            assert len({row["session"] for row in speech})==5
+            assert all((row["session"] or "").startswith("ses_") for row in observed)
+            assert Counter((row["session"],row["model"]) for row in speech)==Counter(
+                (row["session"],row["model"]) for row in votes)
+            assert all(row["user_agent"]=="avalon-singleplayer/1.0" for row in observed)
+        else:
             assert all(row["thinking"]=={"type":"disabled"} for row in observed)
         if provider=="glm":
             assert all(row["choice"]=="auto" and row["toolCount"]==1 for row in observed if row["tool"])
@@ -169,9 +179,10 @@ def mock_model_server(calls):
                 tool=tools[0]["function"]["name"]
             calls.append(dict(provider=provider,model=body["model"],tool=tool,choice=choice,
                 thinking=body.get("thinking"),toolCount=len(tools),
-                authorization=self.headers.get("Authorization")))
+                authorization=self.headers.get("Authorization"),user_agent=self.headers.get("User-Agent"),
+                session=self.headers.get("x-opencode-session")))
             text="这队我先投赞成。两个人都有机会说清自己的想法，任务出来以后我们再对照这轮票。"
-            args={"approve":True} if tool=="cast_vote" else {"team":[1,2],"reason":"这轮先用这两位做个参照。"}
+            args={"approve":provider!="opencode_go"} if tool=="cast_vote" else {"team":[1,2]}
             if format=="messages":
                 response={"stop_reason":"tool_use" if tool else "end_turn","content":[
                     {"type":"tool_use","name":tool,"input":args} if tool else {"type":"text","text":text}]}

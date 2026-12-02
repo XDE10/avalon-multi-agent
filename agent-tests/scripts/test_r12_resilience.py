@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""
-R12 End-to-End Resilience & Fault-Injection Test:
-Simulates real-world glitches observed in the first 10 real API games:
-- DeepSeek (#2/#6) returning empty content on attempt 1, <think> blocks, markdown fences, and string seat IDs
-- MiMo (#4) returning HTTP 502 / transient gateway failure on attempt 1 and recovering on attempt 2
-- Overlong (>165 chars) speeches and trailing commas repaired by SpeechGuard without fallback
-Verifies that the game completes with ZERO model_fail and ZERO agent_fallback.
-"""
+"""Exercise retries for empty replies, transient provider errors, and overlong public speech."""
 import collections, json, os, re, subprocess, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +10,7 @@ RUNTIME = ROOT / 'runtime'
 RUNTIME.mkdir(parents=True, exist_ok=True)
 
 call_counts = collections.Counter()
+fixture_events = collections.Counter()
 
 class FaultInjectingMock(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -26,18 +20,23 @@ class FaultInjectingMock(BaseHTTPRequestHandler):
             prompt = req['input'] if self.path.endswith('/responses') else req['messages'][-1]['content']
             if isinstance(prompt, list):
                 prompt = ''.join(b.get('text', '') if isinstance(b, dict) else str(b) for b in prompt)
-            call_counts[model] += 1
-            idx = call_counts[model]
+            session = self.headers["x-opencode-session"]
+            is_tool = 'tools' in req and req.get('tool_choice') not in ('none', {'type': 'none'})
+            key = (model, session, is_tool)
+            call_counts[key] += 1
+            idx = call_counts[key]
 
             if '只回复 OK' in prompt:
                 self._send_text(200, model, 'OK')
                 return
 
-            if '刚才那句不合适' in prompt:
-                self._send_text(200, model, '我觉得这个名单可以先试一把，看任务结果再下定论。')
+            if '刚才的发言不合适' in prompt:
+                fixture_events["speech_retry"] += 1
+                self._send_text(200, model, '先把问题说清楚。我想再多听一点，等会儿再表态。')
                 return
 
-            if model.startswith('mimo-') and idx % 3 == 1:
+            if is_tool and model == 'minimax-m3' and idx % 3 == 2:
+                fixture_events["transient_502"] += 1
                 data = b'{"error":{"code":"bad_gateway","type":"upstream_timeout"}}'
                 self.send_response(502)
                 self.send_header('Content-Type', 'application/json')
@@ -46,11 +45,11 @@ class FaultInjectingMock(BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
 
-            if model == 'deepseek-v4.1-flash' and idx % 4 == 1:
+            if is_tool and model == 'deepseek-v4.1-flash' and idx % 4 == 2:
+                fixture_events["empty_reply"] += 1
                 self._send_text(200, model, '')
                 return
 
-            is_tool = 'tools' in req and req.get('tool_choice') not in ('none', {'type': 'none'})
             if is_tool:
                 choice = req.get('tool_choice') or {}
                 name = choice.get('name') or choice.get('function', {}).get('name')
@@ -58,8 +57,6 @@ class FaultInjectingMock(BaseHTTPRequestHandler):
                     match = re.search(r'恰好\s*(\d+)\s*位', prompt)
                     size = int(match.group(1)) if match else 2
                     arguments = {'team': list(range(1, size + 1))}
-                    if name == 'review_team':
-                        arguments['reason'] = '依据公开讨论完成复核。'
                 elif name == 'cast_vote':
                     arguments = {'approve': True}
                 elif name == 'submit_quest':
@@ -73,10 +70,10 @@ class FaultInjectingMock(BaseHTTPRequestHandler):
                 return
 
             out = (
-                f'<think>内部思考不该出现在公屏</think>#2 赵康：针对本轮队长提名的阵容（第{idx}次发言），'
-                '我仔细对比了前面几轮的公开票型和任务结果，认为目前 #1 张仁祥和 #3 赵晨兴的发言逻辑基本自洽。'
-                '我们可以先通过这次提名来做一次实战验证，如果任务成功就能大幅缩小好人阵营的信任圈。'
-                '但如果这一轮出现黑色圣杯，下一轮就必须立刻调整队长人选并重新审查所有投赞成票的人，因为'
+                f'<think>内部思考不该出现在公屏</think>这是牌桌上的一段讨论（第{idx}次），'
+                '我想先听听大家的看法，再决定是否支持这个提议。我们刚才聊了几个不同的方向，'
+                '有些问题还没有说清。可以从最容易回答的问题开始，等每个人都讲完，'
+                '再看看大家在哪些地方能达成一致。如果还有分歧，也可以留到下一轮，因为'
             )
             self._send_text(200, model, out)
         except Exception as e:
@@ -187,9 +184,17 @@ try:
         assert p1.returncode == 0, p1.stdout + p1.stderr
         p2 = subprocess.run(['java', '-cp', 'bin', 'avalon.RealTenGames'], cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
         assert p2.returncode == 0, p2.stdout + p2.stderr
-        stats, _ = analyze(Path(tmp + '/events.jsonl'))
-        assert stats['games_completed'] == 2, stats
-        assert stats['games_all_mock_success'] == 2, stats
+        audit = Path(tmp) / 'events.jsonl'
+        stats, _ = analyze(audit)
+        assert all(fixture_events[event] > 0 for event in ("speech_retry", "transient_502", "empty_reply")), fixture_events
+        assert stats['games_completed'] == 2, stats['games']
+        if stats['games_all_mock_success'] != 2:
+            failures = []
+            for line in audit.read_text(encoding='utf-8').splitlines():
+                row = json.loads(line)
+                if row.get('kind') == 'model_call' and row.get('outcome') != 'success':
+                    failures.append((row.get('game'), row.get('seat'), row.get('action'), row.get('outcome')))
+            raise AssertionError((stats['games'], failures))
         for g in stats['games']:
             assert g['model_fail'] == 0, g
             assert g['agent_fallback'] == 0, g
