@@ -1,10 +1,16 @@
 package avalon;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -16,6 +22,79 @@ final class ModelGateway {
     private static final HttpClient HTTP=HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(8))
         .build();
+    static final int MAX_PROVIDER_RESPONSE_BYTES=2_000_000;
+    private static final class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException(){super("Provider response exceeds byte limit");}
+    }
+    private static final class CappedBodySubscriber implements HttpResponse.BodySubscriber<String> {
+        private final CompletableFuture<String> body=new CompletableFuture<>();
+        private final ByteArrayOutputStream bytes;
+        private final boolean declaredTooLarge;
+        private Flow.Subscription subscription;
+        private int received;
+
+        CappedBodySubscriber(long declaredLength){
+            declaredTooLarge=declaredLength>MAX_PROVIDER_RESPONSE_BYTES;
+            int initialCapacity=declaredLength>0
+                ?(int)Math.min(declaredLength,8192L):32;
+            bytes=new ByteArrayOutputStream(initialCapacity);
+        }
+        @Override public CompletionStage<String> getBody(){return body;}
+        @Override public void onSubscribe(Flow.Subscription next){
+            if(subscription!=null){next.cancel();return;}
+            subscription=next;
+            if(declaredTooLarge){reject();return;}
+            subscription.request(1);
+        }
+        @Override public void onNext(List<ByteBuffer> items){
+            if(body.isDone())return;
+            long total=received;
+            for(ByteBuffer item:items){
+                total+=item.remaining();
+                if(total>MAX_PROVIDER_RESPONSE_BYTES){reject();return;}
+            }
+            byte[] chunk=new byte[8192];
+            for(ByteBuffer item:items)while(item.hasRemaining()){
+                int count=Math.min(item.remaining(),chunk.length);
+                item.get(chunk,0,count);
+                bytes.write(chunk,0,count);
+            }
+            received=(int)total;
+            subscription.request(1);
+        }
+        @Override public void onError(Throwable error){body.completeExceptionally(error);}
+        @Override public void onComplete(){
+            if(!body.isDone())body.complete(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
+        }
+        private void reject(){
+            if(subscription!=null)subscription.cancel();
+            body.completeExceptionally(new ResponseTooLargeException());
+        }
+    }
+    static HttpResponse.BodySubscriber<String> limitedBodySubscriber(long declaredLength){
+        return new CappedBodySubscriber(declaredLength);
+    }
+    private static long declaredContentLength(HttpHeaders headers){
+        List<String> values=headers.allValues("Content-Length");
+        if(values.isEmpty())return -1L;
+        long expected=-1L;
+        try{
+            for(String value:values)for(String token:value.split(",")){
+                long parsed=Long.parseLong(token.trim());
+                if(parsed<0 || (expected>=0 && parsed!=expected))return Long.MAX_VALUE;
+                expected=parsed;
+            }
+        }catch(NumberFormatException ignored){return Long.MAX_VALUE;}
+        return expected;
+    }
+    private static HttpResponse.BodyHandler<String> limitedStringBodyHandler(){
+        return info->limitedBodySubscriber(declaredContentLength(info.headers()));
+    }
+    private static boolean responseTooLarge(Throwable error){
+        for(Throwable current=error;current!=null;current=current.getCause())
+            if(current instanceof ResponseTooLargeException)return true;
+        return false;
+    }
     static final String GO_CHAT="https://opencode.ai/inference/go/openai/v1/chat/completions";
     static final String GO_MESSAGES="https://opencode.ai/inference/go/anthropic/v1/messages";
     static final String GO_RESPONSES="https://opencode.ai/inference/go/openai/v1/responses";
@@ -268,6 +347,7 @@ final class ModelGateway {
     private static String circuitKey(String providerId,String model){return providerId+":"+model.toLowerCase(Locale.ROOT);}
     static boolean failoverEligible(String outcome){
         return (outcome!=null && outcome.startsWith("tool_")) || "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
+            ||"response_too_large".equals(outcome)
             ||"http_400".equals(outcome)||"http_404".equals(outcome)
             ||"http_408".equals(outcome)||"http_429".equals(outcome)||"http_500".equals(outcome)
             ||"http_502".equals(outcome)||"http_503".equals(outcome)||"http_504".equals(outcome)
@@ -596,7 +676,7 @@ final class ModelGateway {
                 a.outcome="global_test_http_budget_exhausted";return a;
             }
             a.sent=true;
-            HttpResponse<String> response=HTTP.send(builder.build(),HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response=HTTP.send(builder.build(),limitedStringBodyHandler());
             a.status=response.statusCode();
             captureResponseDiagnostics(response,a);
             Object parsed;
@@ -682,7 +762,7 @@ final class ModelGateway {
                 :"success";
         }catch(java.net.http.HttpTimeoutException e){a.outcome="timeout";a.exceptionType=e.getClass().getSimpleName();}
         catch(java.net.UnknownHostException e){a.outcome="dns_failure";a.exceptionType=e.getClass().getSimpleName();}
-        catch(java.io.IOException e){a.outcome="io_error";a.exceptionType=e.getClass().getSimpleName();}
+        catch(java.io.IOException e){a.outcome=responseTooLarge(e)?"response_too_large":"io_error";a.exceptionType=e.getClass().getSimpleName();}
         catch(InterruptedException e){Thread.currentThread().interrupt();a.outcome="interrupted";a.exceptionType=e.getClass().getSimpleName();}
         catch(Exception e){a.outcome="parse_or_protocol_error";a.exceptionType=e.getClass().getSimpleName();}
         finally{a.latencyMs=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-attemptStarted);}

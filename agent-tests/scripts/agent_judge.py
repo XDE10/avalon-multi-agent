@@ -16,6 +16,25 @@ import sys
 import urllib.request
 from pathlib import Path
 
+MAX_PROVIDER_RESPONSE_BYTES = 2_000_000
+
+
+def _read_provider_response(resp) -> str:
+    """Read one provider response without allowing the peer to grow memory without bound."""
+    declared = resp.headers.get("Content-Length")
+    if declared is not None:
+        try:
+            declared_size = int(declared)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid provider Content-Length") from exc
+        if declared_size < 0 or declared_size > MAX_PROVIDER_RESPONSE_BYTES:
+            raise ValueError("Provider response exceeds byte limit")
+
+    body = resp.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
+    if len(body) > MAX_PROVIDER_RESPONSE_BYTES:
+        raise ValueError("Provider response exceeds byte limit")
+    return body.decode("utf-8")
+
 # --- 词库与模式配置 ---
 SLANG_WORDS = [
     "深水狼", "金水", "对跳", "倒钩", "抬一手", "保一手",
@@ -362,7 +381,7 @@ class GameJudge:
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
-                result = json.loads(resp.read().decode("utf-8"))
+                result = json.loads(_read_provider_response(resp))
                 content = json.loads(result["choices"][0]["message"]["content"])
                 scores = tuple(content[field] for field in ("oral_naturalness", "deception_strategy"))
                 if not all(type(score) in (int, float) and 0 <= score <= 100 for score in scores):
