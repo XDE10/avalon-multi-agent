@@ -1,9 +1,16 @@
 package avalon;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -15,6 +22,79 @@ final class ModelGateway {
     private static final HttpClient HTTP=HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(8))
         .build();
+    static final int MAX_PROVIDER_RESPONSE_BYTES=2_000_000;
+    private static final class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException(){super("Provider response exceeds byte limit");}
+    }
+    private static final class CappedBodySubscriber implements HttpResponse.BodySubscriber<String> {
+        private final CompletableFuture<String> body=new CompletableFuture<>();
+        private final ByteArrayOutputStream bytes;
+        private final boolean declaredTooLarge;
+        private Flow.Subscription subscription;
+        private int received;
+
+        CappedBodySubscriber(long declaredLength){
+            declaredTooLarge=declaredLength>MAX_PROVIDER_RESPONSE_BYTES;
+            int initialCapacity=declaredLength>0
+                ?(int)Math.min(declaredLength,8192L):32;
+            bytes=new ByteArrayOutputStream(initialCapacity);
+        }
+        @Override public CompletionStage<String> getBody(){return body;}
+        @Override public void onSubscribe(Flow.Subscription next){
+            if(subscription!=null){next.cancel();return;}
+            subscription=next;
+            if(declaredTooLarge){reject();return;}
+            subscription.request(1);
+        }
+        @Override public void onNext(List<ByteBuffer> items){
+            if(body.isDone())return;
+            long total=received;
+            for(ByteBuffer item:items){
+                total+=item.remaining();
+                if(total>MAX_PROVIDER_RESPONSE_BYTES){reject();return;}
+            }
+            byte[] chunk=new byte[8192];
+            for(ByteBuffer item:items)while(item.hasRemaining()){
+                int count=Math.min(item.remaining(),chunk.length);
+                item.get(chunk,0,count);
+                bytes.write(chunk,0,count);
+            }
+            received=(int)total;
+            subscription.request(1);
+        }
+        @Override public void onError(Throwable error){body.completeExceptionally(error);}
+        @Override public void onComplete(){
+            if(!body.isDone())body.complete(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
+        }
+        private void reject(){
+            if(subscription!=null)subscription.cancel();
+            body.completeExceptionally(new ResponseTooLargeException());
+        }
+    }
+    static HttpResponse.BodySubscriber<String> limitedBodySubscriber(long declaredLength){
+        return new CappedBodySubscriber(declaredLength);
+    }
+    private static long declaredContentLength(HttpHeaders headers){
+        List<String> values=headers.allValues("Content-Length");
+        if(values.isEmpty())return -1L;
+        long expected=-1L;
+        try{
+            for(String value:values)for(String token:value.split(",")){
+                long parsed=Long.parseLong(token.trim());
+                if(parsed<0 || (expected>=0 && parsed!=expected))return Long.MAX_VALUE;
+                expected=parsed;
+            }
+        }catch(NumberFormatException ignored){return Long.MAX_VALUE;}
+        return expected;
+    }
+    private static HttpResponse.BodyHandler<String> limitedStringBodyHandler(){
+        return info->limitedBodySubscriber(declaredContentLength(info.headers()));
+    }
+    private static boolean responseTooLarge(Throwable error){
+        for(Throwable current=error;current!=null;current=current.getCause())
+            if(current instanceof ResponseTooLargeException)return true;
+        return false;
+    }
     static final String GO_CHAT="https://opencode.ai/inference/go/openai/v1/chat/completions";
     static final String GO_MESSAGES="https://opencode.ai/inference/go/anthropic/v1/messages";
     static final String GO_RESPONSES="https://opencode.ai/inference/go/openai/v1/responses";
@@ -117,7 +197,11 @@ final class ModelGateway {
     // One monotonic, end-to-end deadline per logical action; never reset for retries.
     private static final ThreadLocal<Long> ACTION_DEADLINE=new ThreadLocal<>();
     private static final Object COST_LOCK=new Object();
-    private static double observedCostUsd=0.0;
+    // The launcher seeds this value with reconciled preflight spend before starting
+    // the separate live-game JVM. In-flight reservations stay process-local because
+    // every live-game request is made by this JVM.
+    private static double observedCostUsd=envUsd("AVALON_AUDIT_INITIAL_COST_USD");
+    private static double reservedCostUsd=0.0;
     private static final Set<String> UNKNOWN_USAGE_PROVIDERS=ConcurrentHashMap.newKeySet();
     private static final Map<String,Long> OPEN_PROVIDER_CIRCUITS=new ConcurrentHashMap<>();
     private static boolean costWarned=false;
@@ -135,7 +219,10 @@ final class ModelGateway {
         finally{if(previous==null)ACTION_DEADLINE.remove();else ACTION_DEADLINE.set(previous);}
     }
     private static double envUsd(String key){
-        try{return Math.max(0,Double.parseDouble(System.getenv().getOrDefault(key,"0")));}
+        try{
+            double value=Double.parseDouble(System.getenv().getOrDefault(key,"0"));
+            return Double.isFinite(value)?Math.max(0,value):0;
+        }
         catch(Exception e){return 0;}
     }
     private static double[] rates(String model,String providerId){
@@ -163,16 +250,46 @@ final class ModelGateway {
         // start live games while usage remains unknown. Known spend still stops probes.
         return thresholdUsd>0 && (observedUsd>=thresholdUsd || (usageIncomplete && !preflight));
     }
+    static boolean costReservationFits(double observedUsd,double reservedUsd,double estimateUsd,double thresholdUsd){
+        if(thresholdUsd<=0)return true;
+        return Double.isFinite(observedUsd) && Double.isFinite(reservedUsd) && Double.isFinite(estimateUsd)
+            && observedUsd>=0 && reservedUsd>=0 && estimateUsd>=0
+            && observedUsd+reservedUsd<=thresholdUsd-estimateUsd;
+    }
+    static long inputTokenCeiling(String payload){
+        // Provider tokenizers cannot produce more byte-fallback tokens than the UTF-8
+        // request body; the fixed margin covers request framing outside JSON strings.
+        return Math.max(1L,(long)payload.getBytes(StandardCharsets.UTF_8).length+256L);
+    }
+    private static double reservationCostUsd(ProviderConfig provider,String payload,int maxOutputTokens){
+        double[] price=rates(provider.model,provider.id);
+        if(price==null)return Double.NaN;
+        return (inputTokenCeiling(payload)*price[0]+(long)maxOutputTokens*price[1])/1_000_000.0;
+    }
     static boolean costGuardEnabled(){return envUsd("AVALON_AUDIT_COST_STOP_USD")>0;}
     static boolean juflowCostRatesConfigured(){
         return envUsd("JUFLOW_INPUT_USD_PER_MILLION")>0 && envUsd("JUFLOW_OUTPUT_USD_PER_MILLION")>0;
     }
     static boolean hasUnknownUsage(){return !UNKNOWN_USAGE_PROVIDERS.isEmpty();}
-    private boolean costStopReached(String providerId){
+    static double currentObservedCostUsd(){
+        synchronized(COST_LOCK){return observedCostUsd;}
+    }
+    private boolean reserveCost(ProviderConfig provider,String payload,int maxOutputTokens,Attempt attempt){
         double threshold=envUsd("AVALON_AUDIT_COST_STOP_USD");
+        if(threshold<=0)return true;
+        double estimate=reservationCostUsd(provider,payload,maxOutputTokens);
         synchronized(COST_LOCK){
-            return threshold>0 && (observedCostUsd>=threshold ||
-                (!preflightMode && UNKNOWN_USAGE_PROVIDERS.contains(providerId)));
+            if(!preflightMode && UNKNOWN_USAGE_PROVIDERS.contains(provider.id))return false;
+            if(!costReservationFits(observedCostUsd,reservedCostUsd,estimate,threshold))return false;
+            reservedCostUsd+=estimate;
+            attempt.reservedCostUsd=estimate;
+            return true;
+        }
+    }
+    private static void releaseReservation(Attempt attempt){
+        synchronized(COST_LOCK){
+            reservedCostUsd=Math.max(0,reservedCostUsd-attempt.reservedCostUsd);
+            attempt.reservedCostUsd=0;
         }
     }
     private static void accountAttempt(ProviderConfig provider,Attempt attempt){
@@ -180,7 +297,15 @@ final class ModelGateway {
         boolean warn=false;
         double amount;
         synchronized(COST_LOCK){
-            if(!attempt.usageKnown || price==null){UNKNOWN_USAGE_PROVIDERS.add(provider.id);}
+            double reservation=attempt.reservedCostUsd;
+            reservedCostUsd=Math.max(0,reservedCostUsd-reservation);
+            attempt.reservedCostUsd=0;
+            if(!attempt.usageKnown || price==null){
+                UNKNOWN_USAGE_PROVIDERS.add(provider.id);
+                // Unknown usage keeps its conservative reservation charged instead of
+                // reopening budget for later preflight calls.
+                observedCostUsd+=reservation;
+            }
             else observedCostUsd+=(attempt.inTokens*price[0]+attempt.outTokens*price[1])/1_000_000.0;
             amount=observedCostUsd;
             double warning=envUsd("AVALON_AUDIT_COST_WARN_USD");
@@ -222,6 +347,7 @@ final class ModelGateway {
     private static String circuitKey(String providerId,String model){return providerId+":"+model.toLowerCase(Locale.ROOT);}
     static boolean failoverEligible(String outcome){
         return (outcome!=null && outcome.startsWith("tool_")) || "timeout".equals(outcome)||"io_error".equals(outcome)||"dns_failure".equals(outcome)
+            ||"response_too_large".equals(outcome)
             ||"http_400".equals(outcome)||"http_404".equals(outcome)
             ||"http_408".equals(outcome)||"http_429".equals(outcome)||"http_500".equals(outcome)
             ||"http_502".equals(outcome)||"http_503".equals(outcome)||"http_504".equals(outcome)
@@ -400,10 +526,12 @@ final class ModelGateway {
         long inTokens=0;
         long outTokens=0;
         int maxTokensSent=0;
+        double reservedCostUsd=0;
         Map<String,Object> details(){
             Map<String,Object> m=new LinkedHashMap<>();
             m.put("route",route.name());m.put("http_status",status);m.put("outcome",outcome);
             if(maxTokensSent>0)m.put("max_output_tokens",maxTokensSent);
+            if(reservedCostUsd>0)m.put("cost_reservation_usd",reservedCostUsd);
             m.put("latency_ms",latencyMs);m.put("request_sent",sent);
             m.put("native_tool_request",nativeToolRequest);
             m.put("provider",providerId);m.put("provider_model",providerModel);
@@ -486,7 +614,6 @@ final class ModelGateway {
         try{
             long timeLeft=remainingMillis(deadlineNanos);
             if(timeLeft<1000){a.outcome="deadline_exhausted";return a;}
-            if(costStopReached(provider.id)){a.outcome="cost_budget_stop_or_usage_unknown";return a;}
             boolean nativeTool=toolName!=null;
             boolean webDirect=provider.web && !provider.go;
             int effectiveMaxTokens=webDirect?Math.max(512,Math.min(1024,maxTokens)):
@@ -541,11 +668,15 @@ final class ModelGateway {
             // Bound physical HTTP calls, not just the number of logical decisions.
             String limit=System.getenv("AVALON_REAL_AUDIT_MAX_TOTAL_CALLS");
             if(Thread.currentThread().isInterrupted()){a.outcome="interrupted";return a;}
+            if(!reserveCost(provider,payload,effectiveMaxTokens,a)){
+                a.outcome="cost_budget_stop_or_usage_unknown";return a;
+            }
             if(limit!=null && GLOBAL_HTTP_REQUESTS.incrementAndGet()>boundedInt(limit,1500,1,10000)){
+                releaseReservation(a);
                 a.outcome="global_test_http_budget_exhausted";return a;
             }
             a.sent=true;
-            HttpResponse<String> response=HTTP.send(builder.build(),HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response=HTTP.send(builder.build(),limitedStringBodyHandler());
             a.status=response.statusCode();
             captureResponseDiagnostics(response,a);
             Object parsed;
@@ -631,7 +762,7 @@ final class ModelGateway {
                 :"success";
         }catch(java.net.http.HttpTimeoutException e){a.outcome="timeout";a.exceptionType=e.getClass().getSimpleName();}
         catch(java.net.UnknownHostException e){a.outcome="dns_failure";a.exceptionType=e.getClass().getSimpleName();}
-        catch(java.io.IOException e){a.outcome="io_error";a.exceptionType=e.getClass().getSimpleName();}
+        catch(java.io.IOException e){a.outcome=responseTooLarge(e)?"response_too_large":"io_error";a.exceptionType=e.getClass().getSimpleName();}
         catch(InterruptedException e){Thread.currentThread().interrupt();a.outcome="interrupted";a.exceptionType=e.getClass().getSimpleName();}
         catch(Exception e){a.outcome="parse_or_protocol_error";a.exceptionType=e.getClass().getSimpleName();}
         finally{a.latencyMs=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-attemptStarted);}

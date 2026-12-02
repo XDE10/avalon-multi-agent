@@ -37,6 +37,9 @@ if [[ "${AVALON_USE_CUSTOM_SEAT_MODELS:-0}" != "1" ]]; then
 fi
 export AVALON_AUDIT_FILE="$AUDIT_DIR/events.jsonl"
 export AVALON_EFFECTIVE_MODELS_FILE="$AUDIT_DIR/effective_models.env"
+export AVALON_PREFLIGHT_COST_FILE="$AUDIT_DIR/preflight_cost_usd.txt"
+# A parent-shell value must never bypass the spend measured by this run's preflight.
+unset AVALON_AUDIT_INITIAL_COST_USD
 # Prompt capture contains legally permitted hidden game knowledge. Keep in 0700 private audit directory.
 export AVALON_AUDIT_PRIVATE_PROMPTS="${AVALON_AUDIT_PRIVATE_PROMPTS:-1}"
 export AVALON_REAL_GAMES="${AVALON_REAL_GAMES:-10}"
@@ -89,7 +92,14 @@ while IFS='=' read -r variable value; do
         echo "ERROR: invalid model choice in audit file" >&2; exit 4
     fi
 done < "$AVALON_EFFECTIVE_MODELS_FILE"
+if [[ ! -s "$AVALON_PREFLIGHT_COST_FILE" ]]; then echo "ERROR: missing preflight cost state" >&2; exit 4; fi
+IFS= read -r preflight_cost < "$AVALON_PREFLIGHT_COST_FILE"
+if [[ ! "$preflight_cost" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "ERROR: invalid preflight cost state" >&2; exit 4
+fi
+export AVALON_AUDIT_INITIAL_COST_USD="$preflight_cost"
 printf 'Verified game model assignments: %s\n' "$(tr '\n' ' ' < "$AVALON_EFFECTIVE_MODELS_FILE")"
+printf 'Live-game cost budget starts after USD %s of reconciled preflight spend.\n' "$AVALON_AUDIT_INITIAL_COST_USD"
 printf '\n[2/3] %s autonomous games (R12 stability & game-theory engine): six independent agents; seats 2 and 6 share DeepSeek.\n' "$AVALON_REAL_GAMES"
 printf 'Progress will appear live below and is saved under reports/%s/ and logs/.\n' "$RUN_TS"
 # Preserve the Java exit status (not tee's). Show each completed game immediately,

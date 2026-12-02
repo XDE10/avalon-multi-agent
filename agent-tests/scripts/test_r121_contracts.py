@@ -2,6 +2,7 @@
 """R12.1 offline contract tests: deadline, per-HTTP usage, 429/502 retries, dedup."""
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import threading
@@ -86,7 +87,11 @@ try:
                        AVALON_AI_DECISION_TIMEOUT_SECONDS='10',AVALON_AI_TIMEOUT_SECONDS='5')
             env.pop('AVALON_REAL_AUDIT_MAX_TOTAL_CALLS',None)
             env.pop('AVALON_AUDIT_COST_STOP_USD',None)
-            if case in ('cost_stop','429_unknown'):env['AVALON_AUDIT_COST_STOP_USD']='0.0000001'
+            env.pop('AVALON_AUDIT_INITIAL_COST_USD',None)
+            if case=='429_unknown':env['AVALON_AUDIT_COST_STOP_USD']='2.00'
+            if case=='cost_stop':
+                env['AVALON_AUDIT_COST_STOP_USD']='0.01'
+                env['AVALON_AUDIT_INITIAL_COST_USD']='0.0099'
             if case=='http_cap':env['AVALON_REAL_AUDIT_MAX_TOTAL_CALLS']='1'
             budget=2300 if case=='deadline' else (20000 if case=='timeout_timeout_recover' else 10000)
             if case=='timeout_timeout_recover':env['AVALON_AI_TIMEOUT_SECONDS']='5'
@@ -126,10 +131,10 @@ try:
                 assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
                 assert call['usage']['usage_missing_attempts']==1,call
             if case=='cost_stop':
-                assert call['physical_http_requests']==1,call
-                assert call['outcome']=='http_502',call
-                assert call['followup_blocked_by_cost_guard'] is True,call
-                assert call['followup_not_sent_outcome']=='cost_budget_stop_or_usage_unknown',call
+                assert call['physical_http_requests']==0,call
+                assert current['requests']==0,current
+                assert call['outcome']=='cost_budget_stop_or_usage_unknown',call
+                assert call['followup_blocked_by_cost_guard'] is False,call
             if case=='invalid_vote':
                 invalid=[r for r in rows if r.get('kind')=='model_validation_failure']
                 fallbacks=[r for r in rows if r.get('kind')=='agent_fallback']
@@ -140,14 +145,37 @@ try:
                   'outcome=',call['outcome'])
         # Writer must enforce the same once-per-action invariant, even if a cancelled
         # CompletableFuture worker logs after the Game coordinator logged fallback.
-        writer_audit=tmp/'writer.jsonl'
+        writer_audit=tmp/'private-audit'/'writer.jsonl'
         writer_env=os.environ.copy();writer_env['AVALON_AUDIT_FILE']=str(writer_audit)
         subprocess.run(['java','-cp',str(ROOT/'bin'),'avalon.R121AuditHarness'],
                        env=writer_env,check=True,cwd=str(ROOT),timeout=5)
+        if os.name=='posix':
+            assert stat.S_IMODE(writer_audit.parent.stat().st_mode)==0o700,oct(writer_audit.parent.stat().st_mode)
+            assert stat.S_IMODE(writer_audit.stat().st_mode)==0o600,oct(writer_audit.stat().st_mode)
         writer_rows=[json.loads(x) for x in writer_audit.read_text().splitlines()]
         assert sum(x['kind']=='agent_fallback' for x in writer_rows)==1,writer_rows
         assert sum(x['kind']=='model_validation_failure' for x in writer_rows)==1,writer_rows
-        print('PASS R12.1 audit writer exactly one fallback per action_id')
+        # Owned legacy files are made private before appending, preserving their existing rows.
+        existing_audit=tmp/'existing.jsonl'
+        existing_audit.write_text('{"kind":"existing"}\n',encoding='utf-8')
+        if os.name=='posix':existing_audit.chmod(0o666)
+        existing_env=os.environ.copy();existing_env['AVALON_AUDIT_FILE']=str(existing_audit)
+        subprocess.run(['java','-cp',str(ROOT/'bin'),'avalon.R121AuditHarness'],
+                       env=existing_env,check=True,cwd=str(ROOT),timeout=5)
+        existing_rows=[json.loads(x) for x in existing_audit.read_text().splitlines()]
+        assert existing_rows[0]['kind']=='existing',existing_rows
+        assert sum(x['kind']=='agent_fallback' for x in existing_rows)==1,existing_rows
+        if os.name=='posix':assert stat.S_IMODE(existing_audit.stat().st_mode)==0o600,oct(existing_audit.stat().st_mode)
+        # A configured link must fail closed without disclosing an event to its target.
+        if os.name=='posix':
+            link_target=tmp/'link-target.jsonl';link_target.write_text('sentinel\n',encoding='utf-8')
+            link_path=tmp/'audit-link.jsonl';link_path.symlink_to(link_target)
+            link_env=os.environ.copy();link_env['AVALON_AUDIT_FILE']=str(link_path)
+            linked=subprocess.run(['java','-cp',str(ROOT/'bin'),'avalon.R121AuditHarness'],
+                                  env=link_env,cwd=str(ROOT),timeout=5,capture_output=True,text=True)
+            assert linked.returncode!=0,linked.stdout
+            assert link_target.read_text(encoding='utf-8')=='sentinel\n'
+        print('PASS R12.1 audit writer permissions, link rejection, and fallback dedup')
         # Analyzer backward compatibility + action-id dedup, distinct validation failures.
         doc=tmp/'analysis.jsonl'
         events=[{'kind':'game_start','game':1,'seat_1_mode':'script'},
