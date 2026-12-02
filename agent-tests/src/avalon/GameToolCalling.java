@@ -63,7 +63,6 @@ final class GameToolCalling {
                     "items",ordered("type","integer","minimum",1,"maximum",6),
                     "minItems",2,"maxItems",4,"uniqueItems",true));
                 required.add("team");
-                if(REVIEW.equals(name))properties.put("reason",ordered("type","string","description","简短公开理由"));
             }
             case VOTE -> {properties.put("approve",ordered("type","boolean"));required.add("approve");}
             case QUEST -> {properties.put("fail",ordered("type","boolean"));required.add("fail");}

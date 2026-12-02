@@ -43,7 +43,7 @@ final class BotAgent {
     /** Agent-authored private notes (from the optional private_note tool argument). Never public. */
     final ArrayList<String> privateNotes = new ArrayList<>();
     private static final int NOTES_IN_PROMPT = 4;
-    private final ArrayDeque<String> recentPrivatePromptFragments = new ArrayDeque<>();
+    private static final String PRIVATE_QUEST_GUIDANCE = "你的邪恶同伴也在队中；你们看不到对方的选择，两张失败卡会更明显地暴露你们。";
     /** Leader review outcome: final team plus a Java-rendered public reason. */
     record ReviewResult(List<Integer> team, String reason) {}
 
@@ -75,9 +75,8 @@ final class BotAgent {
     }
     /**
      * Layers 2 and 3 of the system prompt. Layer 2 (seat + persona) is byte-identical for this
-     * seat in every game; layer 3 (secret role) is identical for every request in one game.
-     * Nothing phase- or turn-specific belongs here: speech and every action share this text,
-     * and all live state goes to the end of the user message.
+     * seat in every game; layer 3 (secret role) is identical for private decisions in one game.
+     * Phase and turn data go in the user message.
      */
     String systemInfo() {
         return "【你的座位与人格】你扮演 #"+seat+"（"+Game.name(seat)+"）。"+profile.corePrompt()+
@@ -122,12 +121,6 @@ final class BotAgent {
         if(note.isBlank())return;
         privateNotes.add(label+"："+note);
         while(privateNotes.size()>40)privateNotes.remove(0);
-    }
-    void rememberPrivatePromptFragment(String fragment){
-        if(fragment==null||fragment.isBlank())return;
-        synchronized(recentPrivatePromptFragments){
-            recentPrivatePromptFragments.addLast(fragment);
-        }
     }
 
     /**
@@ -223,10 +216,7 @@ final class BotAgent {
         for(String marker:List.of("本局秘密身份","保密标记","仅你可见","私人笔记","梅林自查","以你的性格怎么演这个身份"))
             if(normalized.contains(normalizeProtectedText(marker)))return true;
         for(String note:privateNotes)if(reproducesPrivateNote(speech,note))return true;
-        synchronized(recentPrivatePromptFragments){
-            for(String fragment:recentPrivatePromptFragments)
-                if(sharesProtectedFragment(speech,fragment,14))return true;
-        }
+        if(evil()&&sharesProtectedFragment(speech,PRIVATE_QUEST_GUIDANCE,14))return true;
         if(sharesProtectedFragment(speech,roleKnowledgeDescription(),12)
             ||sharesProtectedFragment(speech,RoleGuides.prompt(role),12)
             ||sharesProtectedFragment(speech,profile.rolePrompt(role),12)
@@ -459,8 +449,6 @@ final class BotAgent {
         if(!modelGateway.enabled())return Map.of();
         String toolName=GameToolCalling.nameForAction(action);
         try{
-            rememberPrivatePromptFragment(instruction);
-            rememberPrivatePromptFragment(retryHint);
             String system=systemInfo();
             String user=privateUserPrompt(publicLog,situation,"",instruction+"\n"+GameToolCalling.actionDirective(toolName));
             String value=modelGateway.completeToolValid(system,user,0.20,320,candidate->{
@@ -639,7 +627,7 @@ final class BotAgent {
             : (goodSuccessSoFar == 2 ? "正义阵营已经完成两次任务，若本次任务再成功，就只剩刺杀梅林这一次翻盘机会。" : "");
         String prompt = "你是邪恶阵营的任务成员，本次出征名单 "+Game.teamText(team)+"。"+
             tacticalNote +
-            (allyOnTeam?"你的邪恶同伴也在队中；你们看不到对方的选择，两张失败卡会更明显地暴露你们。":"")+
+            (allyOnTeam?PRIVATE_QUEST_GUIDANCE:"")+
             "请权衡破坏任务与隐藏身份，秘密选择提交成功卡或失败卡。";
         Map<?,?> answer=decision("sabotage","第"+quest+"轮·任务",situation(quest,0,-1,team),
             prompt,publicHistory,

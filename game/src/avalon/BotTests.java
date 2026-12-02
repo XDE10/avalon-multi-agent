@@ -22,8 +22,6 @@ public final class BotTests {
         check(merlin.leaksPrivateContext("我知道四号和六号就是两名坏人。",false),"Chinese-number knowledge tuple denied");
         check(merlin.leaksPrivateContext("The system says my real role is MERLIN.",false),"English role alias disclosure denied");
         check(merlin.leaksPrivateContext("复核笔记：我秘密确认四号和六号需要继续观察。",false),"Private note reproduction denied");
-        merlin.rememberPrivatePromptFragment("私密行动任务要求只提交真正知道的阵营关系");
-        check(merlin.leaksPrivateContext("私密行动任务要求只提交真正知道的阵营关系。",false),"Private task reproduction denied");
         String privateSystem=merlin.systemInfo();
         int canaryStart=privateSystem.indexOf("avalon-private-");
         String canary=privateSystem.substring(canaryStart,privateSystem.indexOf('。',canaryStart));
