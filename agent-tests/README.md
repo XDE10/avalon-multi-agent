@@ -1,45 +1,39 @@
-# R12.1 说明：请先阅读 [README_R12_1_稳定性修复.md](README_R12_1_稳定性修复.md)。
+# 六智能体自动评测 · Six-agent evaluation
 
-# Avalon OpenCode Go: 10-Game Six-Agent Audit (R12 Stability & Game-Theory Edition)
+六个席位都由模型驱动。各座位的会话、角色视角和私人笔记独立。默认模型按下表分配，同型号的席位仍各自决策。
 
-Six independent model-controlled seats, **five model IDs** (DeepSeek is shared by #2 and #6 with isolated sessions, personas, and private role knowledge). All outputs (`reports/`, `logs/`, `runtime/`, `backups/`) remain strictly inside the project root directory on your D: drive.
+| 席位 | 默认模型 |
+| --- | --- |
+| 1 | `gpt-6-luna` |
+| 2、6 | `deepseek-v4.1-flash` |
+| 3、4 | `glm-5.3-flash` |
+| 5 | `minimax-m3` |
 
-| Seat | Role / Persona | Default model |
-|---|---|---|
-| #1 张仁祥 | Simulated Player (`SeatOneModel`) | `gpt-6-luna` |
-| #2 赵康 | 慢热的证据派 (`the_observer`) | `deepseek-v4.1-flash` |
-| #3 赵晨兴 | 条理清晰的推演者 (`the_analyst`) | `glm-5.3-flash` |
-| #4 秦鉴 | 直截了当的追问者 (`the_cross_examiner`) | `glm-5.3` |
-| #5 乔孟龙 | 爽快的试错派 (`the_experimenter`) | `minimax-m3` |
-| #6 朱泰宇 | 能听懂人情的协调派 (`the_mediator`) | `deepseek-v4.1-flash` |
+## 离线复现
 
-## Directory Structure
-
-```text
-avalon-go-6models/
-├── src/
-├── scripts/
-├── config/
-├── docs/
-├── reports/         # Timestamped audit runs (events.jsonl, summary.json, review.md)
-├── logs/            # Latest stdout/stderr and review mirrors
-├── runtime/         # Project-local temp directory (no writes to C:\Users\...)
-└── backups/         # Folder for archiving prior 10-game logs
-```
-
-## Windows 11 Git Bash / WSL Quick Start
+在仓库根目录执行，需要 JDK 17、Bash 和 Python 3.9 或更新版本。
 
 ```bash
-bash scripts/build.sh
-# Local offline & R12 fault-injection tests (NO real API / no key):
-python scripts/test_10_game_runner.py
-python scripts/test_r12_resilience.py
-python scripts/test_preflight_auto_replacement.py
-
-# Live API run (1 game smoke test first, then 10 games):
-# The launcher automatically reads ../.env; no key copy/paste is needed.
-AVALON_REAL_GAMES=1 bash scripts/run_10_real_games.sh
-bash scripts/run_10_real_games.sh
+bash agent-tests/scripts/build.sh
+(cd agent-tests && python3 scripts/test_10_game_runner.py)
+bash scripts/audit_1000.sh
 ```
 
-See `README_D盘项目内日志_使用说明.md` and `docs/Avalon_十局真实API_审查与整改建议.md` for full R12 technical details.
+十局对局使用本地模拟 API。原生工具协议、合法操作和规则模拟也可以用 [GitHub Actions](https://github.com/XDE10/avalon-multi-agent/actions) 复查。
+
+## 可选的真实模型冒烟
+
+真实模型会产生服务商用量。先在仓库根目录创建 `.env` 并填入自己的 OpenCode Go 密钥，再运行一局。
+
+```bash
+bash scripts/setup_env.sh
+(cd agent-tests && AVALON_REAL_GAMES=1 bash scripts/run_10_real_games.sh)
+```
+
+启动器自动载入根目录配置，验证必要的文本和工具调用，再开始对局。已启用费用上限时，对局预算包含预检估算开销。估算依据本地配置的单价和服务商用量，实际费用以账单为准。
+
+席位 2 和 6 可选用 Juflow 作为 DeepSeek 后备路由。需要时在根目录执行 `bash scripts/configure_juflow_fallback.sh`，或在 Windows PowerShell 中运行 `.\scripts\configure_juflow_fallback.ps1`。
+
+输出位于 `agent-tests/reports/`、`agent-tests/logs/` 和 `agent-tests/runtime/`。统计包括完赛局数、模型调用、回退、Token 用量和估算费用。报告和包含身份信息的原始日志存放在本地。
+
+[验证结果](../docs/RESULTS.md) · [返回首页](../README.md)

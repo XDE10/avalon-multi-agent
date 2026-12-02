@@ -153,7 +153,7 @@ console.log('\n[FORENSIC CHECK 3] Behavioral Timing Verification & Fast-Forward 
   let releaseBubble;
   const bubble = new Promise(resolve => { releaseBubble = resolve; });
   const player = new Function('SpeechBubbleManager', 'action', 'setTimeout',
-    'let scheduledTurn=null, automaticError=false, state=null, busy=false;\n' +
+    'let scheduledTurn=null, automaticError=false, phaseIntro=null, state=null, busy=false;\n' +
     planner[0] + '\n' + match[0] +
     '\nreturn {start: startAutoPlay, setState: next => { state=next; }, plan: automaticStep};'
   )(

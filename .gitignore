@@ -19,7 +19,7 @@
 .idea/
 .vscode/
 
-# Keep all personal reports, logs and temporary files inside local D: project
+# Local reports, logs and temporary files
 **/reports/
 **/logs/
 **/runtime/
