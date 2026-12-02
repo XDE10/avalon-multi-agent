@@ -8,6 +8,6 @@
 | 随机操作压力 | 网页版规则机器人 | 500 局 | 完赛及状态不变量。种子 `20261107` |
 | 六智能体协议 | 本地模拟 OpenCode Go。模型路由见[评测配置](../agent-tests/README.md) | 10 局 | 完赛、模拟模型调用与回退。种子由评测启动时生成 |
 
-复现命令和参数见 [verify_all.sh](../scripts/verify_all.sh)。查阅 GitHub Actions 中 `offline-tests` 与 `deep-audit` 的原始执行记录。付费模型的历史日志含私有对局上下文，保存在本地。[GitHub Actions](https://github.com/XDE10/avalon-multi-agent/actions)
+复现命令和参数见 [verify_all.sh](../scripts/verify_all.sh)。原始执行记录见 GitHub Actions 中的 `offline-tests` 和 `deep-audit`。付费模型的历史日志含私有对局上下文，保存在本地。[GitHub Actions](https://github.com/XDE10/avalon-multi-agent/actions)
 
 [返回首页](../README.md)
