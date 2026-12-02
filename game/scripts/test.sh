@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/../scripts/offline_env.sh"
 bash "$ROOT/scripts/build.sh"
 java -cp "$ROOT/bin" avalon.EngineTests
 java -cp "$ROOT/bin" avalon.BotTests

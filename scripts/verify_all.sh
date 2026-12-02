@@ -4,8 +4,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/reports" "$ROOT/logs" "$ROOT/runtime" "$ROOT/backups" "$ROOT/game/reports" "$ROOT/game/runtime" "$ROOT/agent-tests/reports" "$ROOT/agent-tests/runtime"
 export TMPDIR="$ROOT/runtime" TEMP="$ROOT/runtime" TMP="$ROOT/runtime"
 export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$ROOT/runtime"
-# Absolutely no real API calls during verification.
-export AVALON_PROVIDER=glm GLM_API_KEY='' OPENCODE_GO_API_KEY='' AVALON_AUDIT_PRIVATE_PROMPTS=0
+# The offline suite supplies credentials only to its local provider fixtures.
+source "$ROOT/scripts/offline_env.sh"
 OUT="$ROOT/reports/r122_$(date +%Y%m%d_%H%M%S).log"
 LATEST="$ROOT/reports/r122_latest_status.txt"
 STATUS=FAIL

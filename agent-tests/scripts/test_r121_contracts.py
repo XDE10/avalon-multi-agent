@@ -85,6 +85,7 @@ try:
                        OPENCODE_GO_CHAT_ENDPOINT='http://127.0.0.1:%d/chat/completions'%server.server_address[1],
                        AVALON_SEAT_2_MODEL='deepseek-v4.1-flash',AVALON_AUDIT_FILE=str(audit),
                        AVALON_AI_DECISION_TIMEOUT_SECONDS='10',AVALON_AI_TIMEOUT_SECONDS='5')
+            env.update(AVALON_DEEPSEEK_FALLBACK_ENABLED='0', JUFLOW_API_KEY='')
             env.pop('AVALON_REAL_AUDIT_MAX_TOTAL_CALLS',None)
             env.pop('AVALON_AUDIT_COST_STOP_USD',None)
             env.pop('AVALON_AUDIT_INITIAL_COST_USD',None)

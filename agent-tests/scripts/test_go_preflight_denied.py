@@ -21,6 +21,7 @@ threading.Thread(target=server.serve_forever,daemon=True).start()
 try:
     with tempfile.TemporaryDirectory(dir=str(RUNTIME)) as tmp:
         env={**os.environ,'AVALON_PROVIDER':'opencode_go','OPENCODE_GO_API_KEY':'mock-not-secret',
+            'AVALON_DEEPSEEK_FALLBACK_ENABLED':'0','JUFLOW_API_KEY':'',
             'OPENCODE_GO_CHAT_ENDPOINT':f'http://127.0.0.1:{server.server_port}/chat',
             'OPENCODE_GO_MESSAGES_ENDPOINT':f'http://127.0.0.1:{server.server_port}/messages',
             'OPENCODE_GO_RESPONSES_ENDPOINT':f'http://127.0.0.1:{server.server_port}/responses',

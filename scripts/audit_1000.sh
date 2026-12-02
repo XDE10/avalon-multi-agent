@@ -5,8 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/reports" "$ROOT/logs" "$ROOT/runtime" "$ROOT/backups" "$ROOT/game/reports" "$ROOT/agent-tests/reports"
 export TMPDIR="$ROOT/runtime" TEMP="$ROOT/runtime" TMP="$ROOT/runtime"
 export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$ROOT/runtime"
-export AVALON_PROVIDER=glm GLM_API_KEY='' OPENCODE_GO_API_KEY=''
-export AVALON_AUDIT_PRIVATE_PROMPTS=0
+source "$ROOT/scripts/offline_env.sh"
 SEED="${AVALON_AUDIT_SEED:-20261107}"
 OUT="$ROOT/reports/tool_calling_1000_$(date +%Y%m%d_%H%M%S).log"
 LATEST="$ROOT/reports/tool_calling_1000_latest.txt"

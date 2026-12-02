@@ -63,6 +63,11 @@ jobs:
           OPENCODE_GO_API_KEY: ''
           GLM_API_KEY: ''
         run: python3 scripts/test_10_game_runner.py
+      - name: Empty replies, transient errors and speech retry recovery
+        working-directory: agent-tests
+        run: python3 scripts/test_r12_resilience.py
+      - name: Web agent native actions and malformed arguments
+        run: python3 game/scripts/mock_llm_test.py
       - name: Web human/AI HTTP end-to-end
         working-directory: game
         env:

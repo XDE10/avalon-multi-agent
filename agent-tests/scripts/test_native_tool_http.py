@@ -107,6 +107,8 @@ def run_test():
     env.update({
         "AVALON_PROVIDER": "opencode_go",
         "OPENCODE_GO_API_KEY": "LOCAL_TEST_ONLY_NOT_A_REAL_KEY",
+        "AVALON_DEEPSEEK_FALLBACK_ENABLED": "0",
+        "JUFLOW_API_KEY": "",
         # Even an obsolete explicit opt-out must not disable native action calls.
         "AVALON_NATIVE_TOOL_CALLING": "0",
         "OPENCODE_GO_CHAT_ENDPOINT": base + "/chat",
