@@ -20,7 +20,7 @@
 
 ### 网页接入
 
-运行 `bash game/scripts/run.sh`，打开 `http://127.0.0.1:8765/`。点击规则书右边的钥匙，选服务、输入自己的 API Key，再入席。OpenCode Go 每局把低价模型随机分给五位 AI。DeepSeek 使用 `deepseek-flash`，智谱使用 `glm-4.7-flash`。网页输入的 Key 存在本地 Java 进程里，重启服务后需要重填。对局中更换的配置从下一局生效。
+运行 `bash game/scripts/run.sh`，打开服务端输出的一次性私密启动链接。点击规则书右边的钥匙，选服务、输入自己的 API Key，再入席。OpenCode Go 每局把低价模型随机分给五位 AI。DeepSeek 使用 `deepseek-flash`，智谱使用 `glm-4.7-flash`。网页输入的 Key 存在本地 Java 进程里，重启服务后需要重填。对局中更换的配置从下一局生效。
 
 ### 可选：使用仓库根目录 `.env`
 
@@ -96,7 +96,7 @@ cd /path/to/avalon_singleplayer_java17
 bash scripts/run.sh
 ```
 
-运行后在浏览器打开：**http://127.0.0.1:8765/** 。窗口只在本机回环地址监听，不公开到局域网。端口参数可选：`bash scripts/run.sh 8766` 或 `.\scripts\run.ps1 8766`。终止服务使用 `Ctrl+C`。
+运行后在浏览器打开服务端输出的**一次性私密启动链接**。启动完成后地址会恢复为 `http://127.0.0.1:8765/`。窗口只在本机回环地址监听，不公开到局域网。端口参数可选：`bash scripts/run.sh 8766` 或 `.\scripts\run.ps1 8766`。终止服务使用 `Ctrl+C`。
 
 **不需要启动旧工程的** `server.py`。如果端口已经被占用，请关闭之前的 Java 服务进程，或指定另一个端口。
 
@@ -184,13 +184,13 @@ bash scripts/test.sh
 
 该命令编译 Java 17 目标并运行 1,000 局完整自动对局、Bot 内存与 JSON 测试、新增的逐人辩论/记忆回归测试及关键素材存在性检查。另可执行 `python scripts/sequential_llm_qa.py`，通过**本地假 GLM** 检验后继请求是否真正收到前人的发言和真人插话；不需要真实模型密钥。
 
-如已运行本机服务，还可执行：
+如已运行本机服务且尚未使用私密启动链接，还可执行：
 
 ```bash
-python3 scripts/http_smoke.py
+AVALON_PRIVATE_URL='粘贴服务端输出的一次性链接' python3 scripts/http_smoke.py
 ```
 
-21 项 HTTP 检查涵盖静态资产、错误方法、异常 Content-Type、负载上限、跨源提交阻断、抽牌前信息隔离等。
+22 项 HTTP 检查涵盖静态资产、错误方法、异常 Content-Type、负载上限、跨源提交阻断、能力令牌和抽牌前信息隔离等。
 
 `mock_llm_test.py` 会在本机开启一个临时假模型 HTTP 服务，测试合法结构化行动被采纳、非法结构化行动被拒绝和规则回退（需要 Python）。
 
@@ -198,6 +198,7 @@ python3 scripts/http_smoke.py
 
 ## 6. HTTP API
 
+- 两个 API 都要求浏览器私密启动流程提供的进程级 `X-Avalon-Capability`；服务重启后旧值失效。
 - `GET /api/state`：只返回真人可以看的状态。未抽牌不会出现真人身份；结算时才会出现全体角色。
 - `POST /api/action`：`application/x-www-form-urlencoded`，`action=START|RESTART|DRAW|CONTINUE|SAY|PASS|PROPOSE|OPEN_VOTE|VOTE|MISSION|ASSASSINATE|NEXT_SPEAKER`（具体权限和阶段由 Java 校验）。
 - `DRAW` 的额外字段 `slot=0..5`；`SAY` 为 `text=`；`PROPOSE` 为 `team=1,2`；`VOTE` 为 `approve=true|false`；`MISSION` 为 `fail=true|false`；`ASSASSINATE` 为 `target=2..6`。

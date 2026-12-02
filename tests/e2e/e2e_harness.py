@@ -48,6 +48,7 @@ class JavaServerManager:
         self.extra_env = extra_env or {}
         self.process = None
         self.log_file = None
+        self.api_capability = None
 
     def start(self, timeout=30):
         """Starts the Java server and waits until /api/state is reachable."""
@@ -79,13 +80,35 @@ class JavaServerManager:
             stderr=subprocess.STDOUT
         )
 
-        # Healthcheck polling
         deadline = time.time() + timeout
+        launch_pattern = re.compile(r"private launch URL: (http://127\.0\.0\.1:\d+/bootstrap/[A-Za-z0-9_-]+)")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        while time.time() < deadline and self.api_capability is None:
+            if self.process.poll() is not None:
+                raise RuntimeError(f"Java server terminated unexpectedly with code {self.process.returncode}")
+            self.log_file.flush()
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            match = launch_pattern.search(text)
+            if match:
+                with opener.open(match.group(1), timeout=2.0) as response:
+                    html = response.read().decode("utf-8")
+                capability = re.search(r'<meta name="avalon-capability" content="([A-Za-z0-9_-]+)">', html)
+                if not capability:
+                    raise RuntimeError("Server bootstrap response omitted API capability")
+                self.api_capability = capability.group(1)
+                break
+            time.sleep(0.1)
+        if self.api_capability is None:
+            self.stop()
+            raise TimeoutError(f"Java server did not emit a private launch URL within {timeout}s")
+
         while time.time() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError(f"Java server terminated unexpectedly with code {self.process.returncode}")
             try:
-                req = urllib.request.Request(f"{self.base_url}/api/state")
+                req = urllib.request.Request(f"{self.base_url}/api/state", headers={
+                    "X-Avalon-Capability": self.api_capability,
+                })
                 with urllib.request.urlopen(req, timeout=1.0) as res:
                     if res.status == 200:
                         return self
@@ -125,12 +148,19 @@ class JavaServerManager:
 class RestClient:
     """HTTP client communicating with the backend REST API."""
 
-    def __init__(self, base_url):
+    def __init__(self, base_url, api_capability=None):
         self.base_url = base_url.rstrip("/")
+        self.api_capability = api_capability
+
+    def _authorized_headers(self, headers=None):
+        result = dict(headers or {})
+        if self.api_capability:
+            result.setdefault("X-Avalon-Capability", self.api_capability)
+        return result
 
     def get_state(self):
         """GET /api/state returns (status_code, json_state_dict)."""
-        req = urllib.request.Request(f"{self.base_url}/api/state")
+        req = urllib.request.Request(f"{self.base_url}/api/state", headers=self._authorized_headers())
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 data = json.loads(r.read().decode("utf-8"))
@@ -149,7 +179,7 @@ class RestClient:
             "Content-Type": "application/x-www-form-urlencoded",
             "Origin": origin or self.base_url,
         }
-        req = urllib.request.Request(f"{self.base_url}/api/action", data=body, headers=headers)
+        req = urllib.request.Request(f"{self.base_url}/api/action", data=body, headers=self._authorized_headers(headers))
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 raw = r.read().decode("utf-8")
@@ -171,7 +201,9 @@ class RestClient:
 
     def post_raw(self, path, body, headers=None):
         """Raw POST request for boundary/security testing."""
-        headers = headers or {}
+        headers = self._authorized_headers(headers)
+        if path == "/api/action":
+            headers.setdefault("Origin", self.base_url)
         req = urllib.request.Request(f"{self.base_url}{path}", data=body, headers=headers)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:

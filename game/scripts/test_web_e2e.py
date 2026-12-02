@@ -2,6 +2,7 @@
 """Offline R13 HTTP end-to-end, including a complete human+five-bot game."""
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -17,13 +18,16 @@ REPORTS=ROOT/"reports"/"r13-web-e2e"
 RUNTIME.mkdir(parents=True,exist_ok=True)
 REPORTS.mkdir(parents=True,exist_ok=True)
 LOCAL_HTTP=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+API_CAPABILITY=""
 def port():
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         return s.getsockname()[1]
-def http(base,path,data=None,origin=None,timeout=25):
+def http(base,path,data=None,origin=None,timeout=25,capability=None):
     body=urllib.parse.urlencode(data).encode() if data is not None else None
     headers={"Content-Type":"application/x-www-form-urlencoded","Origin":origin or base} if data is not None else {}
+    selected=API_CAPABILITY if capability is None else capability
+    if selected:headers["X-Avalon-Capability"]=selected
     req=urllib.request.Request(base+path,data=body,headers=headers)
     try:
         with LOCAL_HTTP.open(req,timeout=timeout) as r:
@@ -35,6 +39,19 @@ def action(base,name,**kwargs):
     code,r=http(base,"/api/action",{"action":name,**kwargs})
     assert code==200 and r.get("ok"),(name,code,r)
     return r["state"]
+def bootstrap(base,log_path,deadline):
+    pattern=re.compile(r"private launch URL: (http://127\.0\.0\.1:\d+/bootstrap/[A-Za-z0-9_-]+)")
+    while time.monotonic()<deadline:
+        match=pattern.search(log_path.read_text(encoding="utf-8",errors="replace"))
+        if match:
+            private_url=match.group(1)
+            with LOCAL_HTTP.open(private_url,timeout=5) as response:
+                html=response.read().decode("utf-8")
+            capability=re.search(r'<meta name="avalon-capability" content="([A-Za-z0-9_-]+)">',html)
+            assert capability,"Bootstrap response omitted API capability"
+            return private_url,capability.group(1)
+        time.sleep(.1)
+    raise AssertionError("Private launch URL not emitted")
 def play(base):
     c,s=http(base,"/api/state")
     assert c==200 and s["phase"]=="LOBBY" and "selfRole" not in s
@@ -173,6 +190,7 @@ def mock_model_server(calls):
     return ThreadingHTTPServer(("127.0.0.1",0),Provider)
 
 def main():
+    global API_CAPABILITY
     env={k:v for k,v in os.environ.items() if not k.endswith("API_KEY")}
     calls=[]
     mock=mock_model_server(calls)
@@ -185,11 +203,20 @@ def main():
         "DEEPSEEK_ENDPOINT":local+"/deepseek/chat","GLM_ENDPOINT":local+"/glm/chat"})
     p=port()
     base="http://127.0.0.1:"+str(p)
-    with (RUNTIME/"web-e2e-server.log").open("w") as log:
+    log_path=RUNTIME/"web-e2e-server.log"
+    with log_path.open("w") as log:
         server=subprocess.Popen(["java","-cp","bin","-Davalon.web=web","avalon.Server",str(p)],
             cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
             deadline=time.monotonic()+45
+            private_url,API_CAPABILITY=bootstrap(base,log_path,deadline)
+            assert http(base,"/api/state",capability="")[0]==401
+            assert http(base,"/api/state",capability="invalid-capability")[0]==401
+            try:
+                LOCAL_HTTP.open(private_url,timeout=5)
+                raise AssertionError("Private launch URL was reusable")
+            except urllib.error.HTTPError as ex:
+                assert ex.code==410
             while time.monotonic()<deadline:
                 if server.poll() is not None:raise AssertionError("Server exited")
                 try:
