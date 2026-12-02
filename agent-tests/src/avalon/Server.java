@@ -19,14 +19,15 @@ public final class Server {
     private final String bootstrapCapability=randomCapability();
     private final AtomicBoolean bootstrapAvailable=new AtomicBoolean(true);
     public Server(Path web){this.web=web.toAbsolutePath().normalize();}
-    public void serve(int port) throws IOException {
-        HttpServer server=HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(),port),0);
-        server.createContext("/api/state", exchange -> {
+    public void serve(int requestedPort) throws IOException {
+        HttpServer server=HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(),requestedPort),0);
+        int port=server.getAddress().getPort();
+        createContext(server,port,"/api/state", exchange -> {
             if(!exchange.getRequestMethod().equals("GET")){send(exchange,405,"application/json",Json.stringify(Map.of("error","Method not allowed")));return;}
             if(!authorizeApi(exchange,port,false))return;
             send(exchange,200,"application/json",Json.stringify(game.publishedState()));
         });
-        server.createContext("/api/action", exchange -> {
+        createContext(server,port,"/api/action", exchange -> {
             if(!exchange.getRequestMethod().equals("POST")){send(exchange,405,"application/json",Json.stringify(Map.of("error","Method not allowed")));return;}
             if(!authorizeApi(exchange,port,true))return;
             try {
@@ -41,9 +42,8 @@ public final class Server {
                 send(exchange,200,"application/json",Json.stringify(game.act(action,form)));
             }catch(Exception e){send(exchange,400,"application/json",Json.stringify(Map.of("error","Invalid request")));}
         });
-        server.createContext("/bootstrap/", exchange -> {
+        createContext(server,port,"/bootstrap/", exchange -> {
             if(!exchange.getRequestMethod().equals("GET")){send(exchange,405,"text/plain","Method not allowed");return;}
-            if(!validHost(exchange,port)){send(exchange,403,"text/plain","Invalid host");return;}
             String expected="/bootstrap/"+bootstrapCapability;
             if(!constantTimeEquals(exchange.getRequestURI().getRawPath(),expected)){
                 send(exchange,404,"text/plain","Not found");return;
@@ -59,9 +59,8 @@ public final class Server {
             String meta="<meta name=\"avalon-capability\" content=\""+apiCapability+"\">";
             sendBytes(exchange,200,"text/html",(html.substring(0,head+6)+meta+html.substring(head+6)).getBytes(StandardCharsets.UTF_8));
         });
-        server.createContext("/", exchange -> {
+        createContext(server,port,"/", exchange -> {
             if(!exchange.getRequestMethod().equals("GET")){send(exchange,405,"text/plain","Method not allowed");return;}
-            if(!validHost(exchange,port)){send(exchange,403,"text/plain","Invalid host");return;}
             String path=exchange.getRequestURI().getPath();
             if(path.equals("/"))path="/index.html";
             Path file;
@@ -84,13 +83,20 @@ public final class Server {
         System.out.println("Avalon single-player private launch URL: http://127.0.0.1:"+port+"/bootstrap/"+bootstrapCapability);
         System.out.println("关闭：Ctrl+C  ·  Java 17+  ·  单人 + 五 AI");
     }
+    private static void createContext(HttpServer server,int port,String path,HttpHandler handler){
+        server.createContext(path,exchange -> {
+            if(!isAllowedHost(exchange.getRequestHeaders().get("Host"),port)){
+                send(exchange,400,"application/json",Json.stringify(Map.of("error","Invalid Host header")));
+                return;
+            }
+            handler.handle(exchange);
+        });
+    }
     private boolean authorizeApi(HttpExchange x,int port,boolean requireOrigin)throws IOException{
-        if(!validHost(x,port)){
-            send(x,403,"application/json",Json.stringify(Map.of("error","Invalid host")));return false;
-        }
         String host=x.getRequestHeaders().getFirst("Host");
         String origin=x.getRequestHeaders().getFirst("Origin");
-        if((requireOrigin && origin==null) || (origin!=null && !origin.equalsIgnoreCase("http://"+host))){
+        if((requireOrigin && origin==null) || (origin!=null && (!isAllowedOrigin(origin,port)
+            || !normalizedAuthority(origin.substring(7),port).equalsIgnoreCase(normalizedAuthority(host,port))))){
             send(x,403,"application/json",Json.stringify(Map.of("error","Cross-origin request denied")));return false;
         }
         String fetchSite=x.getRequestHeaders().getFirst("Sec-Fetch-Site");
@@ -107,13 +113,19 @@ public final class Server {
         }
         return true;
     }
-    private static boolean validHost(HttpExchange x,int port){
-        String host=x.getRequestHeaders().getFirst("Host");
-        if(host==null)return false;
+    static boolean isAllowedHost(List<String> hosts,int port){
+        return hosts!=null && hosts.size()==1 && allowedAuthority(hosts.get(0),port);
+    }
+    static boolean isAllowedOrigin(String origin,int port){
+        return origin.regionMatches(true,0,"http://",0,7) && allowedAuthority(origin.substring(7),port);
+    }
+    private static boolean allowedAuthority(String authority,int port){
+        String host=normalizedAuthority(authority,port).toLowerCase(Locale.ROOT);
         String suffix=port==80?"":":"+port;
-        return host.equalsIgnoreCase("127.0.0.1"+suffix)
-            || host.equalsIgnoreCase("localhost"+suffix)
-            || host.equalsIgnoreCase("[::1]"+suffix);
+        return host.equals("127.0.0.1"+suffix) || host.equals("localhost"+suffix) || host.equals("[::1]"+suffix);
+    }
+    private static String normalizedAuthority(String authority,int port){
+        return port==80 && authority.endsWith(":80")?authority.substring(0,authority.length()-3):authority;
     }
     private static boolean constantTimeEquals(String supplied,String expected){
         if(supplied==null)return false;
