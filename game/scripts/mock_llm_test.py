@@ -57,6 +57,7 @@ def main():
         thread.start()
         env = {**os.environ, "AVALON_PROVIDER": "glm", "GLM_API_KEY": "local-glm-test",
                "AVALON_AUDIT_COST_STOP_USD": "0", "AVALON_AUDIT_FILE": "",
+               "AVALON_DEEPSEEK_FALLBACK_ENABLED": "0", "JUFLOW_API_KEY": "",
                "AVALON_REAL_AUDIT_MAX_TOTAL_CALLS": "64"}
         try:
             for mode in ("valid", "invalid"):

@@ -106,6 +106,8 @@ try:
             env.update({
                 "AVALON_PROVIDER": "opencode_go",
                 "OPENCODE_GO_API_KEY": "local-mock-key",
+                "AVALON_DEEPSEEK_FALLBACK_ENABLED": "0",
+                "JUFLOW_API_KEY": "",
                 "OPENCODE_GO_CHAT_ENDPOINT": base + "/chat/completions",
                 "OPENCODE_GO_MESSAGES_ENDPOINT": base + "/messages",
                 "OPENCODE_GO_RESPONSES_ENDPOINT": base + "/responses",

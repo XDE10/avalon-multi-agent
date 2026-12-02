@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/../scripts/offline_env.sh"
 mkdir -p "$ROOT"/{reports,logs,runtime,backups}
 export TMPDIR="$ROOT/runtime"
 export TMP="$ROOT/runtime"

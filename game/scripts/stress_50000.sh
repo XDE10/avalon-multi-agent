@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/../scripts/offline_env.sh"
 bash "$ROOT/scripts/build.sh"
 echo 'R7 - 12,500 baseline games (batch 1)'
 java -Xmx768m -cp "$ROOT/bin" avalon.EngineTests 12500

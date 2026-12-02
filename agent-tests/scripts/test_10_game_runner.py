@@ -68,6 +68,7 @@ try:
         env={**os.environ,'AVALON_PROVIDER':'opencode_go','OPENCODE_GO_API_KEY':'fake-mock-only','OPENCODE_GO_CHAT_ENDPOINT':base+'/chat','OPENCODE_GO_MESSAGES_ENDPOINT':base+'/messages','OPENCODE_GO_RESPONSES_ENDPOINT':base+'/responses',
              'AVALON_REAL_GAMES':'10','AVALON_AI_TIMEOUT_SECONDS':'5','AVALON_AI_MAX_CALLS_PER_AGENT':'80',
              'AVALON_AUDIT_FILE':tmp+'/events.jsonl','AVALON_AUDIT_PRIVATE_PROMPTS':'0', 'AVALON_ALLOW_TEST_ENDPOINT':'1'}
+        env.update(AVALON_DEEPSEEK_FALLBACK_ENABLED='0', JUFLOW_API_KEY='')
         a=subprocess.run(['java','-cp','bin','avalon.GoPreflight'],cwd=ROOT,env=env,capture_output=True,text=True,timeout=30)
         if a.returncode:raise AssertionError(f'preflight failed: {a.stdout} {a.stderr}')
         timeout=int(os.getenv('AVALON_MOCK_RUN_TIMEOUT_SECONDS','150'))

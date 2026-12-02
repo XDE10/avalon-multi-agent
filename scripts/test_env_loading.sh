@@ -45,6 +45,17 @@ empty_override="$(
 )"
 [[ "$empty_override" == *"file-key-for-test-only" ]]
 
+# Offline launchers clear inherited credentials, including the optional fallback.
+GLM_API_KEY=dummy-glm OPENCODE_GO_API_KEY=dummy-go JUFLOW_API_KEY=dummy-juflow \
+    AVALON_PROVIDER=opencode_go AVALON_DEEPSEEK_FALLBACK_ENABLED=1 \
+    AVALON_AUDIT_PRIVATE_PROMPTS=1 AVALON_AUDIT_FILE="$TMP/inherited-audit.jsonl" \
+    bash -eu -c '
+        source "$1/scripts/offline_env.sh"
+        [[ -z "$GLM_API_KEY$OPENCODE_GO_API_KEY$JUFLOW_API_KEY$AVALON_AUDIT_FILE" ]]
+        [[ "$AVALON_PROVIDER" == glm && "$AVALON_DEEPSEEK_FALLBACK_ENABLED" == 0 ]]
+        [[ "$AVALON_AUDIT_PRIVATE_PROMPTS" == 0 ]]
+    ' _ "$ROOT"
+
 # The live launcher must source the root .env and must not prompt for a key.
 LAUNCHER="$ROOT/agent-tests/scripts/run_10_real_games.sh"
 grep -Fq 'source "$REPO_ROOT/scripts/load_env.sh"' "$LAUNCHER"
@@ -56,3 +67,4 @@ fi
 echo "PASS: project .env auto-loads; inherited non-empty values win; empty values do not mask .env."
 echo "PASS: .env values are parsed as data, never executed; no secret values are logged."
 echo "PASS: live launcher has no repeated API-key prompt."
+echo "PASS: offline launchers clear inherited credentials and private audit settings."
