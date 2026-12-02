@@ -14,6 +14,10 @@ public final class OpenCodeModelTests {
         check(ModelGateway.family(ModelGateway.defaultModel(4))==ModelGateway.ApiFamily.CHAT_COMPLETIONS,"GLM-5.3 Chat Completions route");
         check(ModelGateway.family(ModelGateway.defaultModel(5))==ModelGateway.ApiFamily.ANTHROPIC_MESSAGES,"MiniMax route");
         check(ModelGateway.family(ModelGateway.defaultModel(6))==ModelGateway.ApiFamily.CHAT_COMPLETIONS,"DeepSeek route");
+        check(ModelGateway.costReservationFits(0.40,0.30,0.20,1.00),"A request inside the remaining cost budget is admitted");
+        check(!ModelGateway.costReservationFits(0.40,0.30,0.31,1.00),"Concurrent reservations cannot exceed the cost stop");
+        check(ModelGateway.inputTokenCeiling("投票")>="投票".getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+            "Input reservation conservatively covers UTF-8 payload bytes");
         System.out.println("PASS: five different models and correct API protocol routing");
     }
 }
