@@ -1,9 +1,5 @@
-# Security
+# 安全政策
 
-Never commit OpenCode Go credentials, private hidden-role conversations, raw API logs, or any real `.env` file.
+请通过 [GitHub 私密漏洞报告](https://github.com/XDE10/avalon-multi-agent/security/advisories/new) 联系维护者。描述影响范围、受影响的版本和验证所需的环境。报告中请省去真实凭据、未经处理的对局记录以及其他用户的数据。
 
-The OpenCode Go key previously pasted into chat should be considered compromised and rotated at the provider. Put the new key in the repository-root local `.env` as `OPENCODE_GO_API_KEY=...`; create it with `bash scripts/setup_env.sh`. Both launchers load it automatically. **The OpenCode key is not a GitHub credential.**
-
-`.env` is ignored by Git; only `.env.example` is committed. Check with `git check-ignore -v .env`. Never force-add `.env`. The loader treats values as data and does not evaluate shell expressions. Existing exported environment variables override `.env` values.
-
-Use `D:\Avalon\` as the local root. Store run outputs only inside project `reports/`, `logs/`, `runtime/`, and `backups/`, which Git ignores. GitHub Actions runs offline tests without provider secrets. Validate licenses before making repository assets public.
+网页服务在本机回环地址运行，启动终端会给出一次性浏览器链接。请按本机凭据处理该链接、根目录 `.env` 及包含角色上下文的审计文件。已公开的服务商密钥应在服务商后台轮换。

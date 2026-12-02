@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = Path(os.environ.get("AVALON_UI_EVIDENCE", ROOT / "evidence" / "ui_quality"))
-URL = os.environ.get("AVALON_TEST_URL", "http://127.0.0.1:8876")
+URL = os.environ.get("AVALON_PRIVATE_URL")
 VIEWPORTS = [(1440, 900), (1280, 800)]
 SHORT = "这队我先看票，谁想换人直接说。"
 LONG = "我先说清楚，这队我投反对。上一轮你说信不过三号，这次却主动带他上车。你要是真改主意了，得告诉我们哪张票让你改的。说清楚了我再考虑支持，不然这票我还是会投反对。"
@@ -252,6 +252,8 @@ def check_next_nomination(page):
 
 
 def main():
+    if not URL:
+        raise SystemExit("Set AVALON_PRIVATE_URL to the one-time launch URL printed by the game")
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     errors = []
     with sync_playwright() as pw:
