@@ -8,11 +8,29 @@ import java.nio.file.*;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** JDK built-in HTTP server. Loopback-only by default: no LAN multiplayer dependencies. */
 public final class Server {
     private static final String CAPABILITY_HEADER="X-Avalon-Capability";
+    private static final int HTTP_WORKERS=8;
+    private static final int MAX_QUEUED_REQUESTS=32;
+    private static final int MAX_FORM_BYTES=8192;
+    private static final long BODY_READ_TIMEOUT_SECONDS=5;
+
+    static {
+        // HttpServer reads these settings at initialization.
+        System.setProperty("sun.net.httpserver.maxReqTime",Long.toString(BODY_READ_TIMEOUT_SECONDS));
+        System.setProperty("sun.net.httpserver.timerMillis","1000");
+        // Closing a rejected exchange must not block while draining an unread request body.
+        System.setProperty("sun.net.httpserver.drainAmount","0");
+    }
+
+    private final Semaphore bodyReadSlots=new Semaphore(HTTP_WORKERS/2);
     private final Game game=new Game();
     private final Path web;
     private final String apiCapability=randomCapability();
@@ -35,8 +53,15 @@ public final class Server {
                 if(contentType==null || !contentType.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
                     send(exchange,415,"application/json",Json.stringify(Map.of("error","Expected form data")));return;
                 }
-                byte[] raw=exchange.getRequestBody().readNBytes(8193);
-                if(raw.length>8192){send(exchange,413,"application/json",Json.stringify(Map.of("error","Payload too large")));return;}
+                if(!bodyReadSlots.tryAcquire()){
+                    exchange.getResponseHeaders().set("Retry-After","1");
+                    send(exchange,503,"application/json",Json.stringify(Map.of("error","Request body readers busy")));
+                    return;
+                }
+                byte[] raw;
+                try{raw=exchange.getRequestBody().readNBytes(MAX_FORM_BYTES+1);}
+                finally{bodyReadSlots.release();}
+                if(raw.length>MAX_FORM_BYTES){send(exchange,413,"application/json",Json.stringify(Map.of("error","Payload too large")));return;}
                 Map<String,String> form=parseForm(new String(raw,StandardCharsets.UTF_8));
                 String action=form.getOrDefault("action","");
                 send(exchange,200,"application/json",Json.stringify(game.act(action,form)));
@@ -78,7 +103,8 @@ public final class Server {
             exchange.sendResponseHeaders(200,bytes.length);
             try(OutputStream output=exchange.getResponseBody()){output.write(bytes);}
         });
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        server.setExecutor(new ThreadPoolExecutor(HTTP_WORKERS,HTTP_WORKERS,0L,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(MAX_QUEUED_REQUESTS)));
         server.start();
         System.out.println("Avalon single-player private launch URL: http://127.0.0.1:"+port+"/bootstrap/"+bootstrapCapability);
         System.out.println("关闭：Ctrl+C  ·  Java 17+  ·  单人 + 五 AI");
